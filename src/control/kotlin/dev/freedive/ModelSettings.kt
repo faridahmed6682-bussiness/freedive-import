@@ -228,7 +228,8 @@ class ModelSettings : PipSettingsPage() {
         if (liveProvider != null) return configure(liveProvider, previous?.takeIf { it.config.provider == liveProvider })
         val account = previous?.config?.account
         if (account != null) connected(account, previous.config.model)
-        else if (previous == null) providers() else configure(previous.config.provider, previous)
+        else if (previous == null || previous.config.isFreeModel()) providers()
+        else configure(previous.config.provider, previous)
     }
 
     private fun providers(problem: Int? = null): Unit = with(ControlViews(this)) {
@@ -257,6 +258,8 @@ class ModelSettings : PipSettingsPage() {
                 R.drawable.model_next).apply {
                 setOnClickListener { configure(ModelProvider.PHONE, null) }
             }, 12)
+            line(freeModelsOption { ok -> if (ok) finish() else providers(R.string.free_models_failed) })
+            line(label(R.string.free_models_disclosure, 14), 6)
             fun group(name: Int, detail: Int, icon: Int, id: Int, vararg providers: ModelProvider) {
                 val heading = option(name, detail, icon, R.drawable.model_expand, id)
                 val choices = column().apply {

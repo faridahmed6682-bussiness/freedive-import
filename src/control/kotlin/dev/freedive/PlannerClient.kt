@@ -39,6 +39,8 @@ private const val MAX_CATALOG_BYTES = 4 * 1024 * 1024
 private const val MAX_REPLY_BYTES = 64 * 1024
 private const val TIMEOUT_MS = 30_000
 private const val DRAW_TIMEOUT_MS = 120_000
+// Free server sleeps when idle and can take 30-60s to wake (see FreeModels).
+private const val FREE_TIMEOUT_MS = 90_000
 
 internal enum class ModelProvider(val title: Int, val url: String = "") {
     PHONE(R.string.provider_phone),
@@ -50,10 +52,13 @@ internal enum class ModelProvider(val title: Int, val url: String = "") {
     DEEPSEEK(R.string.provider_deepseek, "https://api.deepseek.com"),
     OLLAMA(R.string.provider_ollama, "http://127.0.0.1:11434/v1"),
     LM_STUDIO(R.string.provider_lm_studio, "http://127.0.0.1:1234/v1"),
-    CUSTOM(R.string.provider_custom)
+    CUSTOM(R.string.provider_custom),
+    // One fixed origin; keys stay on that server, pairing is added by FreeModels.
+    FREE(R.string.provider_free, "https://website-builder-agent-1vp3.onrender.com/api/free")
 }
 
-internal val ModelProvider.requiresKey get() = this != ModelProvider.CHATGPT && url.startsWith("https://")
+internal val ModelProvider.requiresKey
+    get() = this != ModelProvider.CHATGPT && this != ModelProvider.FREE && url.startsWith("https://")
 
 // Keep the bearer token out of generated string representations.
 internal class PlannerConfig(
@@ -78,6 +83,7 @@ internal class PlannerConfig(
 
     private fun validatedBase(): String? {
         if (phone || account != null && (account.provider != provider || token.isNotEmpty())) return null
+        if (provider == ModelProvider.FREE && token.isNotEmpty()) return null
         if (account == null && (provider == ModelProvider.CHATGPT || provider.requiresKey && token.isBlank())) return null
         if (provider != ModelProvider.CUSTOM && baseUrl != provider.url) return null
         if (token.length > 4096 || !token.all { it in '!'..'~' }) return null
@@ -297,7 +303,11 @@ internal class PlannerClient(
     private fun complete(
         goal: String, shared: List<String>, turn: AgentTurn?, delta: ((String) -> Unit)? = null
     ): PlannerResult {
-        val budget = if (turn?.allowsDrawing == true) DRAW_TIMEOUT_MS else TIMEOUT_MS
+        val budget = when {
+            turn?.allowsDrawing == true -> DRAW_TIMEOUT_MS
+            config.provider == ModelProvider.FREE -> FREE_TIMEOUT_MS
+            else -> TIMEOUT_MS
+        }
         return execute(budget, { PlannerResult(error = it) }) {
             if (phoneJob != null) phonePlan(transport, phoneJob, goal, shared, turn, delta)
             else request(requireNotNull(config.endpoint), goal, shared, turn, delta)

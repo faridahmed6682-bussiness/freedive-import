@@ -138,8 +138,13 @@ class PipSkills : PipSettingsPage() {
                     startActivity(Intent(context, PipSettings::class.java))
                 })
             }
+            val bundled = toggle(BundledSkills.enabled(context), getString(R.string.skill_bundled)) {
+                BundledSkills.setEnabled(context, it)
+            }.apply { id = R.id.skill_bundled }
             line(group(listOf(item(getString(R.string.skill_learn), getString(R.string.skill_learn_detail),
-                learn, { learn.toggle() }), share)))
+                learn, { learn.toggle() }), share,
+                item(getString(R.string.skill_bundled), getString(R.string.skill_bundled_detail),
+                    bundled, { bundled.toggle() }))))
             section(R.string.skill_routes)
             line(label(R.string.skill_routes_detail, 14), 7)
             if (routes.isNotEmpty()) {

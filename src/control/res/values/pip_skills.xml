@@ -6,6 +6,7 @@
     <item type="id" name="skill_teach" />
     <item type="id" name="skill_learn" />
     <item type="id" name="skill_share" />
+    <item type="id" name="skill_bundled" />
     <string name="pip_skills">Skills &amp; memory</string>
     <string name="skill_hero">Teach Pip your way</string>
     <string name="skill_hero_detail">Name a routine and tell Pip how you like it done.</string>
@@ -38,6 +39,8 @@
     <string name="skill_memory">Memory</string>
     <string name="skill_learn">Learn routes</string>
     <string name="skill_learn_detail">Remember how controls connect in apps on this phone. Pip skips screen text, pictures and typed values.</string>
+    <string name="skill_bundled">Built-in app hints</string>
+    <string name="skill_bundled_detail">Send a few matching built-in app tips with each task. Pip still checks every step on screen.</string>
     <string name="skill_share">Use memory for tasks</string>
     <string name="skill_share_detail">Send matching skills and confirmed routes to %1$s for this session.</string>
     <string name="skill_connect">Connect a model and enable screen access to use saved skills.</string>

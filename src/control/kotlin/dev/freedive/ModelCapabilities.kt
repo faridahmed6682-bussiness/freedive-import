@@ -67,6 +67,8 @@ private val geminiVisual = Regex("""gemini-(?:[23](?:\.\d)?-(?:flash(?:-lite)?|p
 private val claudeVisual = Regex("""claude-(?:3(?:-[57])?-(?:haiku|sonnet|opus)|(?:haiku|sonnet|opus|fable)-[45])(?:-\d+|-latest)*""")
 
 internal fun ModelProvider.imageSupport(model: String, catalog: ImageSupport): ImageSupport {
+    // Free lanes are text-only by construction; no catalog can enable images.
+    if (this == ModelProvider.FREE) return ImageSupport.UNSUPPORTED
     if (this == ModelProvider.PHONE || !acceptsPlanner(model)) return ImageSupport.UNSUPPORTED
     if (catalog != ImageSupport.UNKNOWN) return catalog
     val id = model.replace(datedSnapshot, "")

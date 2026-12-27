@@ -40,9 +40,10 @@ internal class PipLearning(
         observe(effect)
         if (!share || !PipLibrary.sharedWith(model)) return null
         val paths = rows?.let(::paths).orEmpty()
-        if (notes.isEmpty() && paths.isEmpty()) return null
+        val bundled = BundledSkills.hints(goal, rows?.screen?.packageName, 5 - notes.size)
+        if (notes.isEmpty() && bundled.isEmpty() && paths.isEmpty()) return null
         return JSONObject().apply {
-            if (notes.isNotEmpty()) put("skills", JSONArray(notes))
+            if (notes.isNotEmpty() || bundled.isNotEmpty()) put("skills", JSONArray(notes + bundled))
             if (paths.isNotEmpty()) put("pastNavigation", JSONArray(paths))
         }
     }

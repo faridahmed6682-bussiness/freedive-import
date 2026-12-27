@@ -1,0 +1,9 @@
+<resources>
+    <string name="provider_free">Free models</string>
+    <string name="free_models">Free models</string>
+    <string name="free_models_detail">No key needed · text only</string>
+    <string name="free_models_disclosure">স্ক্রিনের লেখা ফ্রি সার্ভারে যাবে, ছবি (screenshot) যাবে না। লেখাটি একাধিক ফ্রি প্রোভাইডারের মধ্য দিয়ে যেতে পারে। গোপন তথ্যের স্ক্রিনে এটি ব্যবহার করবেন না।\nScreen text (never screenshots) is sent to the free server and may pass through several free providers.</string>
+    <string name="free_models_waiting">Connecting… the free server can take up to a minute to wake.</string>
+    <string name="free_models_failed">Could not connect to the free models. Check your network and try again in a little while.</string>
+    <item type="id" name="login_free" />
+</resources>

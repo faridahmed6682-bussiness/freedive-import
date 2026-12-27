@@ -246,7 +246,9 @@ If unclear, use {"answer":"brief clarification question?"}. If unsafe, use {"blo
     if (page != null) {
         if (applications.isNotEmpty()) input.put("namedApps", JSONArray(applications))
         if (keyboard) input.put("keyboardVisible", true)
-        input.put("app", page.app)
+        input.put("app", page.app).put("appPackage", page.source.packageName)
+        BundledSkills.hints(goal, page.source.packageName, 5).takeIf { it.isNotEmpty() }
+            ?.let { input.put("experience", JSONObject().put("skills", JSONArray(it))) }
         if (page.source.searchField != null) input.put("focusedSearch", true)
         if (checkNumber) input.put("checkNumber", true)
         input.put("screen", page.rows(includeEditors = true))

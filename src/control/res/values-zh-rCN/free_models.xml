@@ -1,0 +1,8 @@
+<resources>
+    <string name="provider_free">免费模型</string>
+    <string name="free_models">免费模型</string>
+    <string name="free_models_detail">无需密钥 · 仅文本</string>
+    <string name="free_models_disclosure">屏幕文字（绝不包含截图）会发送到免费服务器，并可能经过多个免费服务商。请勿在敏感屏幕上使用。</string>
+    <string name="free_models_waiting">正在连接…免费服务器唤醒可能需要一分钟。</string>
+    <string name="free_models_failed">无法连接免费模型。请检查网络，稍后再试。</string>
+</resources>

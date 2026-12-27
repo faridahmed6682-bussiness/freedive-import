@@ -31,6 +31,8 @@
     <string name="skill_memory">记忆</string>
     <string name="skill_learn">学习操作路径</string>
     <string name="skill_learn_detail">在本机记录应用控件间的关联。Pip 不会记录屏幕文字、图片或输入的内容。</string>
+    <string name="skill_bundled">内置应用提示</string>
+    <string name="skill_bundled_detail">每次任务发送几条匹配的内置应用提示。Pip 仍会在屏幕上检查每一步。</string>
     <string name="skill_share">在任务中使用记忆</string>
     <string name="skill_share_detail">在本次会话中，将相关技能和已确认的操作路径发送到%1$s。</string>
     <string name="skill_connect">请连接模型并开启屏幕访问，以使用已保存的技能。</string>
