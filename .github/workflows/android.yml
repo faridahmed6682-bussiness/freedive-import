@@ -27,11 +27,21 @@ jobs:
           path: ~/.m2/repository/org/robolectric
           key: robolectric-${{ hashFiles('build.gradle.kts') }}
       - run: python3 -m unittest discover -q
-      - run: >-
-          ./gradlew testTypedDebugUnitTest testAssistantDebugUnitTest testControlDebugUnitTest
-          createTypedDebugUnitTestCoverageReport createAssistantDebugUnitTestCoverageReport createControlDebugUnitTestCoverageReport
-          assembleDebug assembleTypedDebugAndroidTest assembleAssistantDebugAndroidTest assembleControlDebugAndroidTest
-          lintTypedDebug lintAssistantDebug lintControlDebug
+      - name: Build, test and lint
+        run: |
+          set -o pipefail
+          ./gradlew testTypedDebugUnitTest testAssistantDebugUnitTest testControlDebugUnitTest \
+            createTypedDebugUnitTestCoverageReport createAssistantDebugUnitTestCoverageReport createControlDebugUnitTestCoverageReport \
+            assembleDebug assembleTypedDebugAndroidTest assembleAssistantDebugAndroidTest assembleControlDebugAndroidTest \
+            lintTypedDebug lintAssistantDebug lintControlDebug 2>&1 | tee /tmp/gradle.log
+      - name: Show failing lines
+        if: failure()
+        run: |
+          echo '## Gradle failure lines' >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          grep -E '^(e:|FAILURE|BUILD FAILED|.*FAILED$|.*error:)' /tmp/gradle.log | head -100 | tee -a "$GITHUB_STEP_SUMMARY" | while IFS= read -r line; do echo "::error::$line"; done || true
+          tail -60 /tmp/gradle.log >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
       - name: Check packaged permission sets
         run: |
           for apk in build/outputs/apk/{typed,assistant,control}/debug/*.apk
