@@ -164,15 +164,37 @@ class PipHomeTest {
             }
             return matched
         }
-        assertTrue("Initial portrait motion did not follow system settings", waitUntil(2500) { matches(true) })
+        fun state(): String {
+            var text = ""
+            instrumentation.runOnMainSync {
+                text = "motion=$motion scrollY=${page.scrollY} visible=${portrait.getGlobalVisibleRect(Rect())} " +
+                    "blinking=${(art.drawable as? AnimationDrawable)?.isRunning == true} scaleY=${art.scaleY}"
+            }
+            return text
+        }
+        // Writing the answer makes the home follow it to the bottom on the next
+        // pre-draw (the status watcher calls ChatHome.follow). Let that
+        // auto-scroll land, then return to the top, so the initial check does
+        // not race the pre-draw with the portrait already clipped away.
+        val followed = waitUntil(2500) {
+            var scrolled = false
+            instrumentation.runOnMainSync { scrolled = page.scrollY > 0 }
+            scrolled
+        }
+        assertTrue("The answer did not auto-scroll the home page: ${state()}", followed)
+        instrumentation.runOnMainSync { page.scrollTo(0, 0) }
+        val initial = waitUntil(2500) { matches(true) }
+        assertTrue("Initial portrait motion did not follow system settings: ${state()}", initial)
         if (!motion) assertTrue(holds(300) { matches(true) })
         instrumentation.runOnMainSync { page.scrollTo(0, page.getChildAt(0).height) }
         instrumentation.waitForIdleSync()
         instrumentation.runOnMainSync { assertFalse(portrait.getGlobalVisibleRect(Rect())) }
-        assertTrue("The clipped portrait kept animating", waitUntil(1500) { matches(false) })
+        val clipped = waitUntil(1500) { matches(false) }
+        assertTrue("The clipped portrait kept animating: ${state()}", clipped)
         assertTrue(holds(300) { matches(false) })
         instrumentation.runOnMainSync { page.scrollTo(0, 0) }
-        assertTrue("Portrait motion did not match after scrolling", waitUntil(2500) { matches(true) })
+        val returned = waitUntil(2500) { matches(true) }
+        assertTrue("Portrait motion did not match after scrolling: ${state()}", returned)
         if (!motion) assertTrue(holds(300) { matches(true) })
     }
 
