@@ -304,8 +304,8 @@ internal class PlannerClient(
         goal: String, shared: List<String>, turn: AgentTurn?, delta: ((String) -> Unit)? = null
     ): PlannerResult {
         val budget = when {
-            turn?.allowsDrawing == true -> DRAW_TIMEOUT_MS
             config.provider == ModelProvider.FREE -> FREE_TIMEOUT_MS
+            turn?.allowsDrawing == true -> DRAW_TIMEOUT_MS
             else -> TIMEOUT_MS
         }
         return execute(budget, { PlannerResult(error = it) }) {

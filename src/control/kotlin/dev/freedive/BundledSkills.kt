@@ -1,6 +1,7 @@
 package dev.freedive
 
 import android.content.Context
+import java.util.Locale
 import org.json.JSONObject
 
 // Bundled DivePilot app hints. The asset holds a reviewed subset of the 5,938 source rules
@@ -76,7 +77,7 @@ internal object BundledSkills {
     }
 
     internal fun tokens(text: String): Set<String> =
-        text.lowercase().split(nonWord).filter { it.length > 1 && it !in stopWords }.toSet()
+        text.lowercase(Locale.ROOT).split(nonWord).filter { it.length > 1 && it !in stopWords }.toSet()
 
     // Word overlap only, no embeddings. A known package sees its own rules plus universal
     // ones; without a package the goal alone must match strongly. App rules outrank universal.
