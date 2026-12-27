@@ -1,0 +1,19 @@
+<resources>
+    <string name="web_accounts_title">网页账号</string>
+    <string name="web_accounts_note">在各自独立的配置文件中登录服务商网站，账号互不混合。这只是账号登录，不会为 Pip 提供模型。Pip 仍需要上方的 ChatGPT 或 OpenRouter 登录，或 API 密钥。</string>
+    <string name="web_account_detail">独立登录 · 不为 Pip 提供模型</string>
+    <string name="web_account_muse">Muse</string>
+    <string name="web_account_chatgpt">ChatGPT</string>
+    <string name="web_account_claude">Claude</string>
+    <string name="web_account_gemini">Gemini</string>
+    <string name="web_account_deepseek">DeepSeek</string>
+    <string name="web_account_grok">Grok</string>
+    <string name="web_account_perplexity">Perplexity</string>
+    <string name="web_account_kimi">Kimi</string>
+    <string name="web_account_gemini_detail">Google 阻止在应用内登录</string>
+    <string name="web_account_gemini_blocked">Google 不允许在应用内登录 Gemini。请改用浏览器打开 Gemini，或用 API 密钥将 Gemini 连接到 Pip。</string>
+    <string name="web_account_open_browser">在浏览器中打开</string>
+    <string name="web_account_use_key">使用 API 密钥</string>
+    <string name="web_account_unsupported">此手机的 WebView 不支持独立配置文件，因此此处已禁用登录，以免账号混合。请更新 Android System WebView，或使用上方的 ChatGPT/OpenRouter 登录或 API 密钥。</string>
+    <string name="web_account_login_note">只是账号登录，不会为 Pip 提供模型。Pip 需要 ChatGPT/OpenRouter 登录或 API 密钥。</string>
+</resources>
