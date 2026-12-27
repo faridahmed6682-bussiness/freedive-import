@@ -48,6 +48,10 @@ internal fun ModelProvider.acceptsPlanner(id: String, allowRealtime: Boolean = t
         return "live" !in parts && !(family == "gemini" &&
             ("embedding" in parts || "tts" in parts || "-native-audio" in name))
     }
+    if (this == ModelProvider.GROQ) {
+        val name = id.lowercase()
+        return !name.startsWith("whisper") && !name.startsWith("playai-tts")
+    }
     if (this != ModelProvider.OPENAI && this != ModelProvider.CHATGPT) return true
     if (id.startsWith("gpt-realtime", ignoreCase = true)) return allowRealtime && isRealtime(id)
     if (this == ModelProvider.OPENAI && responsesOnly.matches(id)) return responsesMode(id) != null

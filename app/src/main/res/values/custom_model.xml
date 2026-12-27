@@ -10,8 +10,8 @@
     <string name="model_live_server">For Live mode on a compatible Realtime server, choose a gpt-realtime model or add realtime/ before the model ID.</string>
     <string name="model_live_ready">Live mode is optional. After saving, turn on Agent mode and Live mode in Settings to stream as you speak.</string>
     <string name="model_key">API key · optional</string>
-    <string name="model_key_hint">Paste API key</string>
-    <string name="model_memory">Your key stays in memory for this session and goes only to this server.</string>
+    <string name="model_key_hint">Paste API key (one or more)</string>
+    <string name="model_memory">Your keys stay in memory for this session and go only to this server.</string>
     <string name="model_rates">Optional cost estimate</string>
     <string name="model_rate_hint">USD per million tokens. Enter both rates or leave both blank.</string>
     <string name="model_in">Input</string>
@@ -78,6 +78,7 @@
     <string name="provider_gemini">Google Gemini</string>
     <string name="provider_openrouter">OpenRouter</string>
     <string name="provider_deepseek">DeepSeek</string>
+    <string name="provider_groq">Groq Cloud</string>
     <string name="provider_ollama">Ollama</string>
     <string name="provider_lm_studio">LM Studio</string>
     <string name="provider_custom">Custom server</string>
@@ -88,6 +89,9 @@
     <string name="model_list_failed">No models found. Check the server and key or enter a model ID.</string>
     <string name="model_bad_id">Choose a model or enter a valid model ID.</string>
     <string name="model_key_required">Enter your provider’s API key.</string>
+    <string name="model_key_bulk_count">%1$d keys ready · rotates automatically on limit</string>
+    <string name="model_key_invalid_bulk">Check your API keys (max 50, separated by spaces, commas, or new lines).</string>
+    <item type="id" name="model_key_count" />
     <item type="id" name="model_provider" />
     <item type="id" name="model_custom" />
     <item type="id" name="model_list" />

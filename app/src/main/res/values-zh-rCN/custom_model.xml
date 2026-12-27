@@ -10,7 +10,7 @@
     <string name="model_live_server">如需实时模式，请使用兼容 Realtime 的服务器，选择 gpt-realtime 系列模型或在模型 ID 前加上 realtime/。</string>
     <string name="model_live_ready">实时模式默认关闭。保存后，可前往“设置”开启“智能体模式”和“实时模式”。</string>
     <string name="model_key">API 密钥（可选）</string>
-    <string name="model_key_hint">粘贴 API 密钥</string>
+    <string name="model_key_hint">粘贴 API 密钥（可填多个）</string>
     <string name="model_memory">密钥仅保存在本次会话的内存中，只会发送到此服务器。</string>
     <string name="model_rates">费用估算（可选）</string>
     <string name="model_rate_hint">每百万词元的美元价格。请填写两项价格或全部留空。</string>
@@ -63,6 +63,7 @@
     <string name="provider_gemini">Google Gemini</string>
     <string name="provider_openrouter">OpenRouter</string>
     <string name="provider_deepseek">DeepSeek</string>
+    <string name="provider_groq">Groq Cloud</string>
     <string name="provider_ollama">Ollama</string>
     <string name="provider_lm_studio">LM Studio</string>
     <string name="provider_custom">自定义服务器</string>
@@ -73,6 +74,8 @@
     <string name="model_list_failed">未找到模型。请检查地址和密钥或输入模型 ID。</string>
     <string name="model_bad_id">请选择模型或输入有效的模型 ID。</string>
     <string name="model_key_required">请输入服务商的 API 密钥。</string>
+    <string name="model_key_bulk_count">已就绪 %1$d 个密钥 · 遇到限制时自动轮换</string>
+    <string name="model_key_invalid_bulk">请检查 API 密钥（最多 50 个，用空格、逗号或换行分隔）。</string>
     <string name="model_no_match">没有匹配的模型</string>
     <string name="model_key_choice">使用 API 密钥</string>
     <string name="model_key_options">OpenAI、Claude、Gemini 等</string>

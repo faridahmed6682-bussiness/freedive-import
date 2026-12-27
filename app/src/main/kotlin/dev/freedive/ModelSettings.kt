@@ -14,6 +14,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.inputmethod.EditorInfo
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
@@ -291,7 +292,7 @@ class ModelSettings : PipSettingsPage() {
             }
             group(R.string.model_key_choice, R.string.model_key_options, R.drawable.model_key, R.id.model_keys,
                 ModelProvider.OPENAI, ModelProvider.ANTHROPIC, ModelProvider.GEMINI, ModelProvider.OPENROUTER,
-                ModelProvider.DEEPSEEK)
+                ModelProvider.DEEPSEEK, ModelProvider.GROQ)
             group(R.string.model_server, R.string.model_server_hint, R.drawable.model_server, R.id.model_servers,
                 ModelProvider.OLLAMA, ModelProvider.LM_STUDIO, ModelProvider.CUSTOM)
             section(R.string.web_accounts_title)
@@ -419,9 +420,27 @@ class ModelSettings : PipSettingsPage() {
                 isChecked = initial?.config?.noThinking == true
             }
             val key = field(R.string.model_key_hint, R.id.model_token).apply {
-                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                    InputType.TYPE_TEXT_VARIATION_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                isSingleLine = false
+                minLines = 1
+                maxLines = 4
+                setHorizontallyScrolling(false)
+                imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
+                    EditorInfo.IME_FLAG_NO_ENTER_ACTION
                 typeface = font
-                setText(previous?.config?.token.orEmpty())
+                setText(previous?.config?.keyPool?.joinLines() ?: previous?.config?.token.orEmpty())
+            }
+            val keyCount = label(size = 14, color = mint).apply {
+                id = R.id.model_key_count
+                visibility = View.GONE
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            }
+            fun updateKeyCount() {
+                val parsed = parseApiKeyPool(key.text.toString())
+                val count = (parsed as? ApiKeyParseResult.Valid)?.pool?.size ?: 0
+                keyCount.isVisible = count > 1
+                if (count > 1) keyCount.text = getString(R.string.model_key_bulk_count, count)
             }
             fun price(hint: Int, id: Int, default: BigDecimal?) = field(hint, id).apply {
                 inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
@@ -450,8 +469,19 @@ class ModelSettings : PipSettingsPage() {
                 advice.isVisible = model.validModelId() && provider.acceptsPlanner(model, allowRealtime = !livePlanner)
                 if (advice.isVisible) advice.text = modelHint(provider, model, catalogImages)
             }
-            fun configuration() = PlannerConfig(url.text.toString().trim(), name.text.toString().trim(),
-                key.text.toString(), noThinking.isChecked, provider, catalogImages = catalogImages)
+            fun configuration(): PlannerConfig {
+                val rawKeys = key.text.toString()
+                val pool = (parseApiKeyPool(rawKeys) as? ApiKeyParseResult.Valid)?.pool
+                return PlannerConfig(
+                    url.text.toString().trim(),
+                    name.text.toString().trim(),
+                    pool?.primary ?: rawKeys,
+                    noThinking.isChecked,
+                    provider,
+                    catalogImages = catalogImages,
+                    keyPool = pool
+                )
+            }
             val geminiLive = provider == ModelProvider.GEMINI && intent.action == LiveSettings.CHOOSE_GEMINI
             val liveHint = if (custom || provider == ModelProvider.OPENAI || geminiLive) label(size = 14) else null
             fun updateLiveHint() {
@@ -467,6 +497,12 @@ class ModelSettings : PipSettingsPage() {
                 })
             }
             fun validServer(config: PlannerConfig): Boolean {
+                val parsedKeys = parseApiKeyPool(key.text.toString())
+                if (parsedKeys is ApiKeyParseResult.TooMany || parsedKeys is ApiKeyParseResult.InvalidKey) {
+                    key.error = getString(R.string.model_key_invalid_bulk)
+                    key.requestFocus()
+                    return false
+                }
                 if (provider.requiresKey && config.token.isEmpty()) {
                     key.error = getString(R.string.model_key_required)
                     key.requestFocus()
@@ -530,6 +566,7 @@ class ModelSettings : PipSettingsPage() {
                 cancelLookup()
                 catalogImages = ImageSupport.UNKNOWN
                 updateAdvice()
+                updateKeyCount()
             }
             name.onEdit {
                 resetModelOptions()
@@ -540,6 +577,7 @@ class ModelSettings : PipSettingsPage() {
             preview()
             updateLiveHint()
             updateAdvice()
+            updateKeyCount()
             val apply = button(R.string.model_use, R.id.model_apply, primaryText).apply {
                 setOnClickListener {
                     val config = configuration()
@@ -595,6 +633,7 @@ class ModelSettings : PipSettingsPage() {
                 if (provider.requiresKey || custom) {
                     section(if (custom) R.string.model_key else R.string.model_with_key)
                     line(key)
+                    line(keyCount, 6)
                     line(label(R.string.model_memory, 14))
                 }
                 section(R.string.model_identifier)

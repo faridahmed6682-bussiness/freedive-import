@@ -50,6 +50,7 @@ internal enum class ModelProvider(val title: Int, val url: String = "") {
     GEMINI(R.string.provider_gemini, "https://generativelanguage.googleapis.com/v1beta/openai"),
     OPENROUTER(R.string.provider_openrouter, "https://openrouter.ai/api/v1"),
     DEEPSEEK(R.string.provider_deepseek, "https://api.deepseek.com"),
+    GROQ(R.string.provider_groq, "https://api.groq.com/openai/v1"),
     OLLAMA(R.string.provider_ollama, "http://127.0.0.1:11434/v1"),
     LM_STUDIO(R.string.provider_lm_studio, "http://127.0.0.1:1234/v1"),
     CUSTOM(R.string.provider_custom),
@@ -69,7 +70,8 @@ internal class PlannerConfig(
     val provider: ModelProvider = ModelProvider.CUSTOM,
     val account: ProviderAccount? = null,
     val effort: String? = null,
-    val catalogImages: ImageSupport = ImageSupport.UNKNOWN
+    val catalogImages: ImageSupport = ImageSupport.UNKNOWN,
+    val keyPool: ApiKeyPool? = null
 ) {
     val phone get() = provider == ModelProvider.PHONE
     val imageSupport = provider.imageSupport(model, catalogImages)
@@ -84,9 +86,11 @@ internal class PlannerConfig(
     private fun validatedBase(): String? {
         if (phone || account != null && (account.provider != provider || token.isNotEmpty())) return null
         if (provider == ModelProvider.FREE && token.isNotEmpty()) return null
+        if (keyPool != null && (account != null || provider == ModelProvider.FREE ||
+                token != keyPool.primary || keyPool.size !in 1..MAX_BULK_API_KEYS)) return null
         if (account == null && (provider == ModelProvider.CHATGPT || provider.requiresKey && token.isBlank())) return null
         if (provider != ModelProvider.CUSTOM && baseUrl != provider.url) return null
-        if (token.length > 4096 || !token.all { it in '!'..'~' }) return null
+        if (token.length > MAX_API_KEY_LENGTH || !token.all { it in '!'..'~' }) return null
         if (baseUrl.length !in 1..512) return null
         val uri = try {
             URI(baseUrl)
@@ -352,19 +356,26 @@ internal class PlannerClient(
         val endpoint = config.modelsEndpoint ?: return ModelCatalog(error = PlannerError.INVALID_INPUT)
         if (!started.compareAndSet(false, true)) return ModelCatalog(error = PlannerError.INVALID_INPUT)
         return execute(TIMEOUT_MS, { ModelCatalog(error = it) }) {
-            val request = requestBuilder(endpoint, streaming = false)
-            if (config.provider == ModelProvider.ANTHROPIC) request.header("anthropic-version", "2023-06-01")
-            fetch(request.build()) { response ->
-                val reply = response.bounded(MAX_CATALOG_BYTES)
-                val models = if (config.provider == ModelProvider.CHATGPT) chatGptCatalog(reply)
-                    else parseModelCatalog(reply, config.provider)
-                ModelCatalog(models)
-            }
+            fetchWithKeyRotation(
+                makeRequest = { token ->
+                    requestBuilder(endpoint, streaming = false, tokenOverride = token).apply {
+                        if (config.provider == ModelProvider.ANTHROPIC) header("anthropic-version", "2023-06-01")
+                    }.build()
+                },
+                consume = { response ->
+                    val reply = response.bounded(MAX_CATALOG_BYTES)
+                    val models = if (config.provider == ModelProvider.CHATGPT) chatGptCatalog(reply)
+                        else parseModelCatalog(reply, config.provider)
+                    ModelCatalog(models)
+                }
+            )
         }
     }
 
-    private fun requestBuilder(endpoint: URL, streaming: Boolean): Request.Builder {
-        val credential = config.account?.bearer { endpoint, form ->
+    private fun requestBuilder(
+        endpoint: URL, streaming: Boolean, tokenOverride: String? = null
+    ): Request.Builder {
+        val credential = tokenOverride ?: config.account?.bearer { endpoint, form ->
             val request = Request.Builder().url(endpoint)
                 .header("Accept", "application/json")
                 .post(form.toRequestBody("application/x-www-form-urlencoded".toMediaType()).oneShot())
@@ -375,6 +386,37 @@ internal class PlannerClient(
             .header("Accept", if (streaming) "text/event-stream, application/json" else "application/json")
             .header("Accept-Encoding", "identity")
             .apply { if (credential.isNotEmpty()) header("Authorization", "Bearer $credential") }
+    }
+
+    private fun <T> fetchWithKeyRotation(makeRequest: (String?) -> Request, consume: (Response) -> T): T {
+        val pool = config.keyPool
+        if (config.account != null || pool == null || pool.size <= 1) {
+            return fetch(makeRequest(null), consume)
+        }
+        val attempted = mutableSetOf<String>()
+        var key = pool.nextKey(attempted) ?: throw ProviderFailure(PlannerError.LIMIT)
+        while (true) {
+            stopped.get()?.let { throw ProviderFailure(it) }
+            attempted.add(key)
+            val call = transport.call(makeRequest(key), config.provider)
+            active.set(call)
+            stopped.get()?.let { throw ProviderFailure(it) }
+            val (rotatable, reason) = call.execute().use { response ->
+                if (response.code == 200) {
+                    pool.recordSuccess(key)
+                    return consume(response)
+                }
+                val err = providerError(response.code, response.body.byteStream(), account = false)
+                val canRotate = response.code == 401 || response.code == 429 ||
+                    (response.code == 402 && err == PlannerError.LIMIT)
+                if (canRotate) pool.recordFailure(key, response.code)
+                canRotate to err
+            }
+            if (!rotatable || stopped.get() != null) {
+                throw ProviderFailure(reason)
+            }
+            key = pool.nextKey(attempted) ?: throw ProviderFailure(reason)
+        }
     }
 
     private fun <T> fetch(request: Request, consume: (Response) -> T): T {
@@ -412,11 +454,16 @@ internal class PlannerClient(
         if (body.size > limit * 1024) return PlannerResult(error = PlannerError.INPUT_LIMIT)
         val mode = config.responsesMode
         val streaming = if (mode == null) turn != null else mode == ResponsesMode.STREAM
-        val request = requestBuilder(endpoint, streaming).post(body.requestBody(turn?.frame)).build()
         // Refreshing an account credential can outlive the queued screenshot.
         if (turn?.frame?.fresh() == false) return PlannerResult(error = PlannerError.EXPIRED_IMAGE)
         PipTiming.mark("request_start")
-        val result = fetch(request) { response ->
+        val result = fetchWithKeyRotation(
+            makeRequest = { token ->
+                requestBuilder(endpoint, streaming, tokenOverride = token)
+                    .post(body.requestBody(turn?.frame))
+                    .build()
+            },
+            consume = { response ->
             PipTiming.mark("response_headers")
             when {
                 mode == ResponsesMode.STREAM ->
@@ -433,7 +480,8 @@ internal class PlannerClient(
                     parsePlannerReply(reply, reply.size, goal, labels, turn != null, config.account != null)
                 }
             }
-        }
+            }
+        )
         PipTiming.mark("response_complete")
         return if (turn == null) result.checkedFor(goal, labels) else result
     }
