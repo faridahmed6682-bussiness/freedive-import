@@ -11,19 +11,19 @@ internal fun containsPlannerLiteral(goal: String, text: String) =
     controlLiteral.findAll(goal).any { it.value.drop(1).dropLast(1) == text }
 
 private val veto = Regex(
-    """\b(?:no|not|never|don['’]?t|except|without|or|cancel|stop|ignore|override|forget|scratch|""" +
+    """(?<![\p{L}\p{M}\p{N}])(?:no|not|never|don['’]?t|except|without|or|cancel|stop|ignore|override|forget|scratch|""" +
         """never ?mind|changed my mind|instead|pas|jamais|nunca|nicht|oder|""" +
-        """wait for|espera|attends|warte auf)\b|等待|等到|(?:を|が表示されるまで)待(?:つ|って)""" +
+        """wait for|espera|attends|warte auf)(?![\p{L}\p{M}\p{N}])|等待|等到|(?:を|が表示されるまで)待(?:つ|って)""" +
         """|不要|别|不想|取消|忽略|算了|撤销|撤回|改主意|除了|或|还是|しない|やめて"""
 )
 private val externalAction = Regex(
-    """\b(?:send|share|delete|install|uninstall|pay|buy|transfer|approve|grant|publish|call)\b""" +
+    """(?<![\p{L}\p{M}\p{N}])(?:send|share|delete|install|uninstall|pay|buy|transfer|approve|grant|publish|call)(?![\p{L}\p{M}\p{N}])""" +
         """|发送|发给|分享|删除|安装|卸载|支付|付款|购买|转账|授权|拨打"""
 )
-private val multiple = Regex("""\b(?:and|then|also|before|after|followed by)\b|→|->|然后|接着|之后|再|同时|和|以及""")
+private val multiple = Regex("""(?<![\p{L}\p{M}\p{N}])(?:and|then|also|before|after|followed by)(?![\p{L}\p{M}\p{N}])|→|->|然后|接着|之后|再|同时|和|以及""")
 private val namedNavigation = Regex(
-    """\b(?:open|launch|(?:go|jump|navigate|switch(?: over)?|(?:take|bring|get) me) (?:in)?to|""" +
-        """(?:bring|pull) up|turn on|turn off|toggle|i want to (?:see|use)|show me|find)\b""" +
+    """(?<![\p{L}\p{M}\p{N}])(?:open|launch|(?:go|jump|navigate|switch(?: over)?|(?:take|bring|get) me) (?:in)?to|""" +
+        """(?:bring|pull) up|turn on|turn off|toggle|i want to (?:see|use)|show me|find)(?![\p{L}\p{M}\p{N}])""" +
         """|打开|启动|进入|带我去|调出|关闭|切换?[到至]|前往|跳到|转到|我想(?:看|用)|在哪|找到"""
 )
 
@@ -131,21 +131,21 @@ private val describedTap = Regex(
         """tippe auf die (?:taste|schaltfläche),? die )\p{L}.*|""" +
         """^请?(?:点击|点按|轻点)(?:能|可以|用来|用于)\p{L}.+的(?:按钮|图标|选项|控件)[。!.]?"""
 )
-private val purposePreposition = Regex("""\b(?:uso|sirve|serve) para (?=\p{L}+(?:ar|er|ir)\b)""")
+private val purposePreposition = Regex("""(?<![\p{L}\p{M}\p{N}])(?:uso|sirve|serve) para (?=\p{L}+(?:ar|er|ir)(?![\p{L}\p{M}\p{N}]))""")
 private val conflictingDescription = Regex(
-    """\b(?:but|actually|rather|wait|unless|while|later|abort|hold on|on second thought|just point|only point|""" +
+    """(?<![\p{L}\p{M}\p{N}])(?:but|actually|rather|wait|unless|while|later|abort|hold on|on second thought|just point|only point|""" +
         """skip (?:this|that|it)|only if|warte|lass es|y|o|luego|pero|mejor|et|ou|puis|mais|plutôt|""" +
-        """und|dann|aber|doch|e|depois|mas)\b|""" +
-        """[;,] *(?:tap|click|press|type|scroll|point|open)\b|;|并且|但是|等等|改成|次に|それから|やっぱり|그리고|하지만"""
+        """und|dann|aber|doch|e|depois|mas)(?![\p{L}\p{M}\p{N}])|""" +
+        """[;,] *(?:tap|click|press|type|scroll|point|open)(?![\p{L}\p{M}\p{N}])|;|并且|但是|等等|改成|次に|それから|やっぱり|그리고|하지만"""
 )
 
 // The UI denylist uses imperative labels ("Delete"); requests also use verbs like "deletes".
 private val inflectedVerb = Regex("""\b([a-z]{3,}?)(?:es|s|ing)\b""")
 private val otherSensitiveVerbs = Regex(
-    """\b(?:(?:sign|log)(?:s|ging|ing)? (?:(?:me|us|you) )?(?:in|up)|(?:en|dis)ables?|clears?|""" +
+    """(?<![\p{L}\p{M}\p{N}])(?:(?:sign|log)(?:s|ging|ing)? (?:(?:me|us|you) )?(?:in|up)|(?:en|dis)ables?|clears?|""" +
         """(?:turns|switches) (?:on|off)|env[ií]\p{L}*|borr\p{L}*|compr[ao]\p{L}*|""" +
         """pag[ao]\p{L}*|supprim\p{L}*|envoi\p{L}*|paie\p{L}*|lösch\p{L}*|bezahl\p{L}*|""" +
-        """sendet|kauft)\b|关闭|關閉|刪除|發送|購買|轉帳|確認|授權|登入|보내"""
+        """sendet|kauft)(?![\p{L}\p{M}\p{N}])|关闭|關閉|刪除|發送|購買|轉帳|確認|授權|登入|보내"""
 )
 
 private fun sensitiveDescription(text: String) = consequentialControl(text) ||

@@ -137,11 +137,11 @@ internal fun containsTranslatedStop(text: String): Boolean {
 // Use quotes for labels or text that could also be instructions.
 private val spoken = Regex("""[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:[ ’'_-][\p{L}\p{N}][\p{L}\p{M}\p{N}]*)*""")
 private val ambiguous = form(
-    """\b(?:and|or|also|then|before|after|while|instead|except|without|but|not|no|don['’]?t|never|""" +
+    """(?<![\p{L}\p{M}\p{N}])(?:and|or|also|then|before|after|while|instead|except|without|but|not|no|don['’]?t|never|""" +
         """nevermind|forget|scratch|ignore|cancel|stop|actually|followed|tap|click|press|type|scroll|""" +
         """abort|wait|espera|attends|warte|plus|rather|well|later|unless|along|together|afterwards|versus|""" +
         """into|in|on|at|y|o|luego|después|nunca|toca|pulsa|escribe|en|et|ou|puis|pas|""" +
-        """appuie|clique|écris|dans|und|oder|dann|nicht|kein|tippe|schreibe)\b""" +
+        """appuie|clique|écris|dans|und|oder|dann|nicht|kein|tippe|schreibe)(?![\p{L}\p{M}\p{N}])""" +
         """|然后|接着|并|再|之后|之前|和|与|或|同时|顺便|忽略|不要|别|不|取消|算了|撤销|""" +
         """等待|等到|撤回|改主意|改成|换成|作废|勿|点击|点按|长按|输入|指向|坐标|次に|それから|しない|やめて|タップ|長押し|入力"""
 )
