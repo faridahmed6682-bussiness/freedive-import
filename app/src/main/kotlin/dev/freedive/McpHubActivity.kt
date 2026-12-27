@@ -44,12 +44,29 @@ class McpHubActivity : PipSettingsPage() {
     private var skillQuery = ""
     private var skillResults: List<String> = emptyList()
     private var lastDeviceStatus: String? = null
+    private var lastUiSnapshot: String? = null
     private var busy = false
     private var deviceFlowCancel: AtomicBoolean? = null
+    private val queueListener: () -> Unit = {
+        runOnUiThread {
+            if (!isDestroyed && !isFinishing) render()
+        }
+    }
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         render()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        McpSessionStore.approvalQueue.addListener(queueListener)
+        render()
+    }
+
+    override fun onStop() {
+        McpSessionStore.approvalQueue.removeListener(queueListener)
+        super.onStop()
     }
 
     override fun onDestroy() {
@@ -76,11 +93,15 @@ class McpHubActivity : PipSettingsPage() {
                 addView(iconButton(R.drawable.pip_back, R.string.pip_back, card).apply {
                     setOnClickListener { finish() }
                 })
+                val pendingApprovals = McpSessionStore.approvalQueue.pendingCount()
+                val localLabel = if (pendingApprovals > 0) {
+                    getString(R.string.mcp_tab_local_pending, getString(R.string.mcp_tab_local), pendingApprovals)
+                } else getString(R.string.mcp_tab_local)
                 val tabsRow = LinearLayout(context).apply {
                     gravity = Gravity.CENTER_VERTICAL
                     addView(tabPill(R.string.mcp_tab_github, R.id.mcp_tab_github, Tab.GITHUB, McpSessionStore.github.connected))
                     addView(tabPill(R.string.mcp_tab_integrations, R.id.mcp_tab_integrations, Tab.INTEGRATIONS))
-                    addView(tabPill(R.string.mcp_tab_local, R.id.mcp_tab_local, Tab.LOCAL, McpSessionStore.localHost != null))
+                    addView(tabPill(localLabel, R.id.mcp_tab_local, Tab.LOCAL, McpSessionStore.localHost != null || pendingApprovals > 0))
                     addView(tabPill(R.string.mcp_tab_skills, R.id.mcp_tab_skills, Tab.SKILLS))
                 }
                 addView(
@@ -128,7 +149,10 @@ class McpHubActivity : PipSettingsPage() {
         setContentView(root)
     }
 
-    private fun ControlViews.tabPill(labelRes: Int, viewId: Int, tab: Tab, activeDot: Boolean = false): Button {
+    private fun ControlViews.tabPill(labelRes: Int, viewId: Int, tab: Tab, activeDot: Boolean = false): Button =
+        tabPill(getString(labelRes), viewId, tab, activeDot)
+
+    private fun ControlViews.tabPill(labelText: String, viewId: Int, tab: Tab, activeDot: Boolean = false): Button {
         val selected = currentTab == tab
         return Button(context).apply {
             id = viewId
@@ -145,7 +169,7 @@ class McpHubActivity : PipSettingsPage() {
                 if (selected) setStroke(dp(1), stroke)
             }
             val dot = if (activeDot) "● " else ""
-            text = dot + getString(labelRes)
+            text = dot + labelText
             if (activeDot && !selected) setTextColor(mint)
             setOnClickListener {
                 if (currentTab != tab) {
@@ -382,6 +406,9 @@ class McpHubActivity : PipSettingsPage() {
     private fun ControlViews.buildLocalMcpTab(target: LinearLayout) = with(target) {
         val host = McpSessionStore.localHost
         val running = host != null
+        val queue = McpSessionStore.approvalQueue
+        val backend = AndroidMobileMcpBackend(this@McpHubActivity)
+        val driver = AndroidAccessibilityBridgeDriver(this@McpHubActivity, queue)
         line(label(R.string.mcp_local_note, 14), 4)
 
         val statusCard = column().apply {
@@ -399,6 +426,9 @@ class McpHubActivity : PipSettingsPage() {
                 })
             }
             addView(statusLine)
+            line(label(size = 12, color = mint).apply {
+                text = getString(R.string.mcp_local_sdk_badge, MCP_KOTLIN_SDK_VERSION)
+            }, 6)
             line(button(if (running) R.string.mcp_local_stop else R.string.mcp_local_start, R.id.mcp_local_toggle,
                 if (running) rose else primaryText).apply {
                 setTextColor(ink)
@@ -407,16 +437,157 @@ class McpHubActivity : PipSettingsPage() {
                         McpSessionStore.stopLocalHost()
                     } else {
                         try {
-                            McpSessionStore.startLocalHost(AndroidMobileMcpBackend(this@McpHubActivity))
+                            McpSessionStore.startLocalHost(backend, driver)
                         } catch (_: Exception) {
                             Toast.makeText(this@McpHubActivity, R.string.mcp_local_start_failed, Toast.LENGTH_SHORT).show()
                         }
                     }
                     render()
                 }
-            }, 12)
+            }, 10)
+            if (running) {
+                row(
+                    button(R.string.mcp_local_copy_url, color = ink).apply {
+                        setTextColor(mint)
+                        textSize = 13f
+                        setOnClickListener {
+                            val cm = getSystemService(ClipboardManager::class.java)
+                            cm?.setPrimaryClip(ClipData.newPlainText("Freedive MCP URL", host.endpointUrl))
+                            Toast.makeText(this@McpHubActivity, R.string.mcp_local_url_copied, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    button(R.string.mcp_local_emergency_stop, color = ink).apply {
+                        setTextColor(rose)
+                        textSize = 13f
+                        setOnClickListener {
+                            val cancelled = queue.pendingCount()
+                            McpSessionStore.stopLocalHost()
+                            Toast.makeText(
+                                this@McpHubActivity,
+                                getString(R.string.mcp_local_emergency_done, cancelled),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            render()
+                        }
+                    },
+                    stack = compact
+                )
+            }
         }
         line(statusCard, 12)
+
+        section(R.string.mcp_local_a11y_label)
+        val a11yReady = driver.isConnected()
+        val activePkg = if (a11yReady) ControlService.connected?.tree?.snapshot()?.packageName else null
+        val a11yCard = column().apply {
+            background = shape(card, 16).apply { setStroke(dp(1), stroke) }
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            val header = LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(dotView(a11yReady, error = !a11yReady))
+                addView(TextView(context).apply {
+                    text = when {
+                        !a11yReady -> getString(R.string.mcp_local_a11y_off)
+                        activePkg != null -> getString(R.string.mcp_local_a11y_ready, activePkg)
+                        else -> getString(R.string.mcp_local_a11y_ready_none)
+                    }
+                    textSize = 13f
+                    typeface = strong
+                    setTextColor(primaryText)
+                })
+            }
+            addView(header)
+            if (!a11yReady) {
+                line(button(R.string.mcp_local_a11y_open, color = ink).apply {
+                    setTextColor(mint)
+                    textSize = 13f
+                    setOnClickListener { startActivity(Intent(this@McpHubActivity, PipSetup::class.java)) }
+                }, 10)
+            } else {
+                line(button(R.string.mcp_local_read_ui, color = ink).apply {
+                    setTextColor(mint)
+                    textSize = 13f
+                    setOnClickListener {
+                        lastUiSnapshot = when (val read = driver.readUiTree()) {
+                            is McpUiReadResult.Ok -> getString(
+                                R.string.mcp_local_ui_result,
+                                read.snapshot.packageName,
+                                read.snapshot.nodes.size
+                            )
+                            is McpUiReadResult.Unavailable -> getString(R.string.mcp_local_ui_unavailable, read.reason)
+                        }
+                        render()
+                    }
+                }, 10)
+            }
+            lastUiSnapshot?.let { line(label(size = 13, color = mint).apply { text = it }, 8) }
+        }
+        line(a11yCard, 8)
+
+        section(R.string.mcp_local_approvals_label)
+        val pending = queue.pending()
+        if (pending.isEmpty()) {
+            line(column().apply {
+                background = shape(card, 16).apply { setStroke(dp(1), stroke) }
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+                line(label(R.string.mcp_local_approvals_empty, 13), 0)
+            }, 6)
+        } else {
+            for (req in pending) {
+                val approvalCard = column().apply {
+                    background = shape(card, 16).apply { setStroke(dp(1), mint) }
+                    setPadding(dp(16), dp(14), dp(16), dp(14))
+                    line(TextView(context).apply {
+                        text = req.kind.wireName.uppercase()
+                        textSize = 13f
+                        typeface = strong
+                        setTextColor(mint)
+                    }, 0)
+                    line(label(size = 14, color = primaryText).apply {
+                        text = getString(R.string.mcp_local_approval_target, req.target)
+                    }, 6)
+                    req.expectedPackage?.let { pkg ->
+                        line(label(size = 13).apply {
+                            text = getString(R.string.mcp_local_approval_app, pkg)
+                        }, 4)
+                    }
+                    req.text?.let { typed ->
+                        line(label(size = 13).apply {
+                            text = getString(R.string.mcp_local_approval_text, typed)
+                        }, 4)
+                    }
+                    line(label(R.string.mcp_local_approval_hint, 12), 6)
+                    row(
+                        button(R.string.mcp_local_approve_once, color = primaryText).apply {
+                            setTextColor(ink)
+                            isEnabled = !busy
+                            setOnClickListener {
+                                busy = true
+                                render()
+                                worker.execute {
+                                    queue.approveOnce(req.id) { approved ->
+                                        driver.executeApproved(approved)
+                                    }
+                                    runOnUiThread {
+                                        busy = false
+                                        if (!isDestroyed && !isFinishing) render()
+                                    }
+                                }
+                            }
+                        },
+                        button(R.string.mcp_local_deny, color = ink).apply {
+                            setTextColor(rose)
+                            setOnClickListener {
+                                queue.deny(req.id)
+                                render()
+                            }
+                        },
+                        stack = compact
+                    )
+                }
+                line(approvalCard, 8)
+            }
+        }
 
         section(R.string.mcp_local_token_label)
         val tokenCard = column().apply {
@@ -461,7 +632,7 @@ class McpHubActivity : PipSettingsPage() {
         line(button(R.string.mcp_local_check, R.id.mcp_local_check, card).apply {
             setTextColor(mint)
             setOnClickListener {
-                val status = AndroidMobileMcpBackend(this@McpHubActivity).deviceStatus()
+                val status = backend.deviceStatus()
                 lastDeviceStatus = getString(
                     R.string.mcp_local_status_result,
                     status.batteryPercent,
@@ -476,17 +647,43 @@ class McpHubActivity : PipSettingsPage() {
 
         section(R.string.mcp_local_tools_title)
         val tools = listOf(
-            "device_status · Battery, network, screen & active app",
+            "read_ui_tree · Privacy-scrubbed active Accessibility UI tree",
+            "propose_action · Queue one action (open_app, tap, long_press, type, scroll, back)",
+            "get_action_status · Check approval & verified execution result",
+            "device_status · Battery, network, screen, Accessibility & foreground app",
             "list_installed_apps · Launchable app names & packages",
             "search_skills · Offline DivePilot app hints (max 5)",
-            "plan_mobile_goal · Sequential step breakdown & approval flags",
-            "propose_action · Single approval-gated preview only"
+            "plan_mobile_goal · Sequential step breakdown & approval flags"
         )
         line(column().apply {
             background = shape(card, 16).apply { setStroke(dp(1), stroke) }
             setPadding(dp(16), dp(12), dp(16), dp(12))
             tools.forEachIndexed { idx, lineText ->
                 line(label(size = 13).apply { text = lineText }, if (idx == 0) 0 else 8)
+            }
+        }, 6)
+
+        section(R.string.mcp_local_activity_label)
+        val logs = queue.activity().take(8)
+        line(column().apply {
+            background = shape(card, 16).apply { setStroke(dp(1), stroke) }
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            if (logs.isEmpty()) {
+                line(label(R.string.mcp_local_activity_empty, 13), 0)
+            } else {
+                logs.forEachIndexed { idx, entry ->
+                    val time = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(entry.timestampMs))
+                    line(label(size = 12).apply {
+                        text = "$time · ${entry.event} · ${entry.detail}"
+                    }, if (idx == 0) 0 else 6)
+                }
+                line(button(R.string.mcp_local_clear_log, color = Color.TRANSPARENT).apply {
+                    setTextColor(rose)
+                    setOnClickListener {
+                        queue.clearHistory()
+                        render()
+                    }
+                }, 6)
             }
         }, 6)
     }

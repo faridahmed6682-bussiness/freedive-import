@@ -11,6 +11,7 @@
 # Keep our OkHttp / ML Kit / WebKit consumer rules working without spurious warnings
 # from optional compile-only desktop/platform annotations.
 -dontwarn java.lang.instrument.**
+-dontwarn java.lang.management.**
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**

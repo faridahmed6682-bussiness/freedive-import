@@ -105,7 +105,8 @@ internal object McpSessionStore {
     @Volatile var github = GitHubSessionState()
     private val connectors = LinkedHashMap<McpConnectorPreset, McpConnectorState>()
     @Volatile var localToken: McpPairingToken = McpPairingToken.generate()
-    @Volatile var localHost: LoopbackMcpHost? = null
+    @Volatile var localHost: KotlinSdkMcpHost? = null
+    val approvalQueue = McpApprovalQueue()
 
     @Synchronized
     fun connector(preset: McpConnectorPreset): McpConnectorState? = connectors[preset]
@@ -131,13 +132,17 @@ internal object McpSessionStore {
     @Synchronized
     fun rotateLocalToken(): McpPairingToken {
         stopLocalHost()
+        approvalQueue.cancelAll("Pairing token rotated.")
         return McpPairingToken.generate().also { localToken = it }
     }
 
     @Synchronized
-    fun startLocalHost(backend: MobileMcpBackend): LoopbackMcpHost {
+    fun startLocalHost(
+        backend: MobileMcpBackend,
+        driver: AccessibilityBridgeDriver
+    ): KotlinSdkMcpHost {
         localHost?.let { return it }
-        val host = LoopbackMcpHost(LocalMcpServer(backend), localToken)
+        val host = KotlinSdkMcpHost(backend, driver, approvalQueue, localToken)
         host.start()
         localHost = host
         return host
@@ -145,6 +150,7 @@ internal object McpSessionStore {
 
     @Synchronized
     fun stopLocalHost() {
+        approvalQueue.cancelAll("MCP bridge stopped.")
         localHost?.close()
         localHost = null
     }
