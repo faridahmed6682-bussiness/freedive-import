@@ -94,9 +94,9 @@ internal class ChatHome(
                     id = R.id.chat_menu
                     setOnClickListener { openDrawer() }
                 })
-                addView(iconButton(R.drawable.chat_new, R.string.chat_new, ink).apply {
-                    id = R.id.chat_new
-                    setOnClickListener { switch(null, false) }
+                addView(iconButton(R.drawable.ic_mcp, R.string.mcp_title, ink).apply {
+                    id = R.id.chat_mcp
+                    setOnClickListener { host.startActivity(Intent(host, McpHubActivity::class.java)) }
                 })
                 model.apply {
                     background = ripple(card, 24)

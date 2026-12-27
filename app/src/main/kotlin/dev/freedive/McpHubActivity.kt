@@ -1,0 +1,721 @@
+package dev.freedive
+
+import android.app.AlertDialog
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.text.InputType
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowInsets
+import android.view.inputmethod.EditorInfo
+import android.widget.Button
+import android.widget.EditText
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import androidx.core.net.toUri
+import androidx.core.view.isVisible
+import java.text.DateFormat
+import java.util.Date
+import java.util.concurrent.Executors
+
+// Unified MCP Hub matching Freedive's ControlViews color/button system and the pill-tab sync layout.
+class McpHubActivity : PipSettingsPage() {
+    private enum class Tab { GITHUB, INTEGRATIONS, LOCAL, SKILLS }
+
+    private val ui by lazy { ControlViews(this) }
+    private val worker = Executors.newFixedThreadPool(2)
+    private val githubClient = GitHubSyncClient()
+    private val remoteClient = RemoteMcpClient()
+    private var currentTab = Tab.GITHUB
+    private var showLocalToken = false
+    private var skillQuery = ""
+    private var skillResults: List<String> = emptyList()
+    private var lastDeviceStatus: String? = null
+    private var busy = false
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        render()
+    }
+
+    override fun onDestroy() {
+        worker.shutdownNow()
+        super.onDestroy()
+    }
+
+    private fun render(): Unit = with(ui) {
+        val root = column().apply {
+            setBackgroundColor(ink)
+            setOnApplyWindowInsetsListener { window, insets ->
+                val bars = insets.getInsets(
+                    WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime()
+                )
+                window.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                insets
+            }
+            val margin = pageMargin(580)
+            // Top bar: back button + scrollable pill tabs mirroring the screenshot layout in Freedive colors.
+            val topBar = LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(8), dp(10), dp(8), dp(8))
+                addView(iconButton(R.drawable.pip_back, R.string.pip_back, card).apply {
+                    setOnClickListener { finish() }
+                })
+                val tabsRow = LinearLayout(context).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    addView(tabPill(R.string.mcp_tab_github, R.id.mcp_tab_github, Tab.GITHUB, McpSessionStore.github.connected))
+                    addView(tabPill(R.string.mcp_tab_integrations, R.id.mcp_tab_integrations, Tab.INTEGRATIONS))
+                    addView(tabPill(R.string.mcp_tab_local, R.id.mcp_tab_local, Tab.LOCAL, McpSessionStore.localHost != null))
+                    addView(tabPill(R.string.mcp_tab_skills, R.id.mcp_tab_skills, Tab.SKILLS))
+                }
+                addView(
+                    HorizontalScrollView(context).apply {
+                        isHorizontalScrollBarEnabled = false
+                        addView(tabsRow, WRAP_CONTENT, WRAP_CONTENT)
+                    },
+                    LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
+                )
+            }
+            addView(topBar, MATCH_PARENT, WRAP_CONTENT)
+
+            val scroll = ScrollView(context).apply {
+                isFillViewport = true
+                val body = column().apply {
+                    setPadding(margin, dp(10), margin, dp(20))
+                    when (currentTab) {
+                        Tab.GITHUB -> buildGitHubTab(this)
+                        Tab.INTEGRATIONS -> buildIntegrationsTab(this)
+                        Tab.LOCAL -> buildLocalMcpTab(this)
+                        Tab.SKILLS -> buildSkillsTab(this)
+                    }
+                }
+                addView(body, MATCH_PARENT, WRAP_CONTENT)
+            }
+            addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+
+            // Keep the primary GitHub CI action anchored cleanly at the bottom on the GitHub tab.
+            if (currentTab == Tab.GITHUB) {
+                val gh = McpSessionStore.github
+                val canRun = gh.connected && isValidGitHubRepo(gh.ownerRepo) && isValidWorkflowFile(gh.workflowFile) && !busy
+                val footer = column().apply {
+                    setPadding(margin, dp(8), margin, dp(14))
+                    val action = button(R.string.mcp_github_run_ci, R.id.mcp_github_run_ci, if (canRun) primaryText else card).apply {
+                        isEnabled = canRun
+                        alpha = if (canRun) 1f else 0.55f
+                        setTextColor(if (canRun) ink else muted)
+                        setOnClickListener { confirmRunCi() }
+                    }
+                    line(action, 0)
+                }
+                addView(footer, MATCH_PARENT, WRAP_CONTENT)
+            }
+        }
+        setContentView(root)
+    }
+
+    private fun ControlViews.tabPill(labelRes: Int, viewId: Int, tab: Tab, activeDot: Boolean = false): Button {
+        val selected = currentTab == tab
+        return Button(context).apply {
+            id = viewId
+            isAllCaps = false
+            typeface = if (selected) strong else font
+            textSize = 14f
+            minHeight = dp(48)
+            minimumHeight = dp(48)
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            setTextColor(if (selected) primaryText else muted)
+            background = GradientDrawable().apply {
+                setColor(if (selected) card else Color.TRANSPARENT)
+                cornerRadius = dp(24).toFloat()
+                if (selected) setStroke(dp(1), stroke)
+            }
+            val dot = if (activeDot) "● " else ""
+            text = dot + getString(labelRes)
+            if (activeDot && !selected) setTextColor(mint)
+            setOnClickListener {
+                if (currentTab != tab) {
+                    currentTab = tab
+                    render()
+                }
+            }
+        }.also {
+            it.layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+                marginStart = dp(6)
+            }
+        }
+    }
+
+    private fun ControlViews.dotView(active: Boolean, error: Boolean = false): View = View(context).apply {
+        val color = when {
+            error -> rose
+            active -> mint
+            else -> muted
+        }
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(color)
+        }
+        layoutParams = LinearLayout.LayoutParams(dp(9), dp(9)).apply { marginEnd = dp(10) }
+    }
+
+    private fun ControlViews.buildGitHubTab(target: LinearLayout) = with(target) {
+        val gh = McpSessionStore.github
+        line(title(R.string.mcp_github_heading, 22), 2)
+
+        section(R.string.mcp_github_account_label)
+        val accountBtn = button(R.string.mcp_github_connect, R.id.mcp_github_account, card).apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setTextColor(primaryText)
+            background = ripple(card, 16).also {
+                (it.getDrawable(0) as? GradientDrawable)?.setStroke(dp(1), stroke)
+            }
+            text = if (gh.connected) "●  @${gh.username}" else getString(R.string.mcp_github_connect)
+            setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, R.drawable.model_expand, 0)
+            setOnClickListener { openGitHubAccountDialog() }
+        }
+        line(accountBtn, 6)
+
+        section(R.string.mcp_github_repo_label)
+        val repoCard = LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = shape(card, 16).apply { setStroke(dp(1), stroke) }
+            setPadding(dp(14), dp(10), dp(6), dp(10))
+            val repoText = column().apply {
+                val repoTitle = TextView(context).apply {
+                    id = R.id.mcp_github_repo
+                    text = gh.ownerRepo.ifBlank { getString(R.string.mcp_github_repo_placeholder) }
+                    textSize = 15f
+                    typeface = strong
+                    setTextColor(if (gh.ownerRepo.isNotBlank()) primaryText else muted)
+                    maxLines = 2
+                    ellipsize = TextUtils.TruncateAt.END
+                }
+                addView(repoTitle)
+                setOnClickListener { openGitHubRepoDialog() }
+                minimumHeight = dp(48)
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            addView(repoText, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+
+            val branchPill = TextView(context).apply {
+                id = R.id.mcp_github_branch
+                text = "● ${gh.branch}"
+                textSize = 13f
+                typeface = strong
+                setTextColor(mint)
+                background = shape(ink, 18).apply { setStroke(dp(1), stroke) }
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                gravity = Gravity.CENTER
+                minHeight = dp(48)
+                setOnClickListener { openGitHubRepoDialog() }
+            }
+            addView(branchPill)
+
+            addView(iconButton(R.drawable.model_next, R.string.mcp_github_open, card).apply {
+                id = R.id.mcp_github_open
+                setOnClickListener {
+                    if (isValidGitHubRepo(gh.ownerRepo)) {
+                        openHttps("https://github.com/${gh.ownerRepo.trim()}")
+                    } else {
+                        openGitHubRepoDialog()
+                    }
+                }
+            })
+        }
+        line(repoCard, 6)
+
+        val syncHeader = LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            val left = label(R.string.mcp_github_sync_label, 14).apply { typeface = strong }
+            addView(left, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            val checked = gh.snapshot?.let {
+                val time = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it.checkedAtMs))
+                getString(R.string.mcp_github_last_checked, time)
+            } ?: getString(R.string.mcp_github_not_checked)
+            addView(label(size = 12).apply { text = checked })
+        }
+        line(syncHeader, 20)
+
+        val statusCard = LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = shape(card, 16).apply { setStroke(dp(1), stroke) }
+            setPadding(dp(16), dp(14), dp(12), dp(14))
+            val message = when {
+                busy -> getString(R.string.mcp_github_status_checking)
+                !gh.connected -> getString(R.string.mcp_github_status_disconnected)
+                gh.snapshot != null -> {
+                    val snap = gh.snapshot
+                    buildString {
+                        append(getString(R.string.mcp_github_status_summary, snap.commitSummary, snap.ciSummary))
+                        snap.latestReleaseTag?.let { append(getString(R.string.mcp_github_status_release, it)) }
+                    }
+                }
+                else -> getString(R.string.mcp_github_status_connected, gh.username)
+            }
+            addView(
+                TextView(context).apply {
+                    text = message
+                    textSize = 14f
+                    typeface = font
+                    setTextColor(primaryText)
+                    setLineSpacing(dp(3).toFloat(), 1f)
+                },
+                LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
+            )
+            addView(iconButton(R.drawable.model_next, R.string.mcp_github_refresh, card).apply {
+                id = R.id.mcp_github_refresh
+                setOnClickListener {
+                    if (!gh.connected) openGitHubAccountDialog()
+                    else if (!isValidGitHubRepo(gh.ownerRepo)) openGitHubRepoDialog()
+                    else refreshGitHubStatus()
+                }
+            })
+        }
+        line(statusCard, 8)
+
+        gh.snapshot?.latestReleaseUrl?.let { url ->
+            line(button(R.string.mcp_github_open_release, color = card).apply {
+                setTextColor(mint)
+                setOnClickListener { openHttps(url) }
+            }, 10)
+        }
+        line(label(R.string.mcp_github_info_note, 13), 14)
+    }
+
+    private fun ControlViews.buildIntegrationsTab(target: LinearLayout) = with(target) {
+        line(label(R.string.mcp_integrations_note, 14), 4)
+        for (preset in McpConnectorPreset.entries) {
+            val isGithub = preset == McpConnectorPreset.GITHUB
+            val state = McpSessionStore.connector(preset)
+            val connected = if (isGithub) McpSessionStore.github.connected else state?.connected == true
+            val error = !isGithub && state?.lastError == true
+            val statusText = when {
+                isGithub && McpSessionStore.github.connected -> "@${McpSessionStore.github.username}"
+                isGithub -> getString(R.string.mcp_state_off)
+                state == null -> getString(R.string.mcp_state_off)
+                state.connected -> getString(R.string.mcp_state_connected, state.toolCount)
+                state.lastError -> getString(R.string.mcp_state_failed)
+                else -> getString(R.string.mcp_state_configured)
+            }
+            val cardRow = LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                background = ripple(card, 16).also {
+                    (it.getDrawable(0) as? GradientDrawable)?.setStroke(dp(1), stroke)
+                }
+                setPadding(dp(16), dp(14), dp(14), dp(14))
+                minimumHeight = dp(64)
+                addView(dotView(connected, error))
+                val textCol = column().apply {
+                    addView(TextView(context).apply {
+                        text = preset.title
+                        textSize = 15f
+                        typeface = strong
+                        setTextColor(primaryText)
+                    })
+                    addView(TextView(context).apply {
+                        text = "${getString(preset.descriptionRes)} · $statusText"
+                        textSize = 13f
+                        typeface = font
+                        setTextColor(muted)
+                    })
+                }
+                addView(textCol, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                addView(TextView(context).apply {
+                    text = "›"
+                    textSize = 20f
+                    setTextColor(muted)
+                })
+                setOnClickListener {
+                    if (isGithub) {
+                        currentTab = Tab.GITHUB
+                        render()
+                    } else {
+                        openConnectorDialog(preset)
+                    }
+                }
+            }
+            line(cardRow, 10)
+        }
+    }
+
+    private fun ControlViews.buildLocalMcpTab(target: LinearLayout) = with(target) {
+        val host = McpSessionStore.localHost
+        val running = host != null
+        line(label(R.string.mcp_local_note, 14), 4)
+
+        val statusCard = column().apply {
+            background = shape(card, 16).apply { setStroke(dp(1), stroke) }
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            val statusLine = LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(dotView(running))
+                addView(TextView(context).apply {
+                    text = if (running) getString(R.string.mcp_local_running, host.endpointUrl)
+                    else getString(R.string.mcp_local_stopped)
+                    textSize = 14f
+                    typeface = strong
+                    setTextColor(primaryText)
+                })
+            }
+            addView(statusLine)
+            line(button(if (running) R.string.mcp_local_stop else R.string.mcp_local_start, R.id.mcp_local_toggle,
+                if (running) rose else primaryText).apply {
+                setTextColor(ink)
+                setOnClickListener {
+                    if (running) {
+                        McpSessionStore.stopLocalHost()
+                    } else {
+                        try {
+                            McpSessionStore.startLocalHost(AndroidMobileMcpBackend(this@McpHubActivity))
+                        } catch (_: Exception) {
+                            Toast.makeText(this@McpHubActivity, R.string.mcp_local_start_failed, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    render()
+                }
+            }, 12)
+        }
+        line(statusCard, 12)
+
+        section(R.string.mcp_local_token_label)
+        val tokenCard = column().apply {
+            background = shape(card, 16).apply { setStroke(dp(1), stroke) }
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            val tokenValue = McpSessionStore.localToken.headerValue()
+            addView(TextView(context).apply {
+                text = if (showLocalToken) tokenValue else "••••••••••••••••••••••••"
+                textSize = 13f
+                typeface = font
+                setTextColor(primaryText)
+            })
+            row(
+                button(if (showLocalToken) R.string.mcp_local_hide else R.string.mcp_local_show, color = ink).apply {
+                    setTextColor(primaryText)
+                    setOnClickListener {
+                        showLocalToken = !showLocalToken
+                        render()
+                    }
+                },
+                button(R.string.mcp_local_copy, color = ink).apply {
+                    setTextColor(mint)
+                    setOnClickListener {
+                        val cm = getSystemService(ClipboardManager::class.java)
+                        cm?.setPrimaryClip(ClipData.newPlainText("MCP pairing token", tokenValue))
+                        Toast.makeText(this@McpHubActivity, R.string.mcp_local_copied, Toast.LENGTH_SHORT).show()
+                    }
+                },
+                stack = compact
+            )
+            line(button(R.string.mcp_local_rotate, color = Color.TRANSPARENT).apply {
+                setTextColor(rose)
+                setOnClickListener {
+                    McpSessionStore.rotateLocalToken()
+                    showLocalToken = false
+                    render()
+                }
+            }, 4)
+        }
+        line(tokenCard, 6)
+
+        line(button(R.string.mcp_local_check, R.id.mcp_local_check, card).apply {
+            setTextColor(mint)
+            setOnClickListener {
+                val status = AndroidMobileMcpBackend(this@McpHubActivity).deviceStatus()
+                lastDeviceStatus = getString(
+                    R.string.mcp_local_status_result,
+                    status.batteryPercent,
+                    getString(if (status.charging) R.string.mcp_local_charging else R.string.mcp_local_not_charging),
+                    getString(if (status.online) R.string.mcp_local_online else R.string.mcp_local_offline),
+                    getString(if (status.screenInteractive) R.string.mcp_local_screen_on else R.string.mcp_local_screen_off)
+                )
+                render()
+            }
+        }, 12)
+        lastDeviceStatus?.let { line(label(size = 14, color = mint).apply { text = it }, 6) }
+
+        section(R.string.mcp_local_tools_title)
+        val tools = listOf(
+            "device_status · Battery, network, screen & active app",
+            "list_installed_apps · Launchable app names & packages",
+            "search_skills · Offline DivePilot app hints (max 5)",
+            "plan_mobile_goal · Sequential step breakdown & approval flags",
+            "propose_action · Single approval-gated preview only"
+        )
+        line(column().apply {
+            background = shape(card, 16).apply { setStroke(dp(1), stroke) }
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            tools.forEachIndexed { idx, lineText ->
+                line(label(size = 13).apply { text = lineText }, if (idx == 0) 0 else 8)
+            }
+        }, 6)
+    }
+
+    private fun ControlViews.buildSkillsTab(target: LinearLayout) = with(target) {
+        line(label(R.string.mcp_skills_note, 14), 4)
+        val input = field(R.string.mcp_skills_search_hint, R.id.mcp_skill_search).apply {
+            setText(skillQuery)
+        }
+        line(input, 10)
+        line(button(R.string.mcp_skills_search_btn, color = primaryText).apply {
+            setTextColor(ink)
+            setOnClickListener {
+                skillQuery = input.text.toString().trim()
+                skillResults = if (!BundledSkills.enabled(this@McpHubActivity)) emptyList()
+                else BundledSkills.search(this@McpHubActivity, skillQuery, limit = 5)
+                render()
+            }
+        }, 8)
+        if (!BundledSkills.enabled(this@McpHubActivity)) {
+            line(label(R.string.mcp_skills_disabled, 14, rose), 10)
+        } else if (skillQuery.isNotEmpty()) {
+            if (skillResults.isEmpty()) {
+                line(label(R.string.mcp_skills_empty, 14), 10)
+            } else {
+                line(column().apply {
+                    background = shape(card, 16).apply { setStroke(dp(1), stroke) }
+                    setPadding(dp(16), dp(12), dp(16), dp(12))
+                    skillResults.forEachIndexed { idx, rule ->
+                        line(label(size = 13, color = primaryText).apply { text = "• $rule" }, if (idx == 0) 0 else 8)
+                    }
+                }, 10)
+            }
+        }
+        line(button(R.string.mcp_skills_open, color = card).apply {
+            setTextColor(mint)
+            setOnClickListener { startActivity(Intent(this@McpHubActivity, PipSkills::class.java)) }
+        }, 16)
+    }
+
+    private fun openGitHubAccountDialog() = with(ui) {
+        val current = McpSessionStore.github
+        val tokenInput = field(R.string.mcp_github_token_hint, View.generateViewId()).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            typeface = font
+            setText(current.token)
+        }
+        val box = column().apply {
+            setPadding(dp(20), dp(8), dp(20), 0)
+            line(label(R.string.mcp_github_token_note, 13), 0)
+            line(tokenInput, 10)
+        }
+        val builder = AlertDialog.Builder(this@McpHubActivity)
+            .setTitle(R.string.mcp_github_token_label)
+            .setView(box)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.mcp_github_verify) { _, _ ->
+                val token = tokenInput.text.toString().trim()
+                tokenInput.text.clear()
+                Toast.makeText(this@McpHubActivity, R.string.mcp_github_checking_token, Toast.LENGTH_SHORT).show()
+                worker.execute {
+                    val username = githubClient.verifyAccount(token)
+                    runOnUiThread {
+                        if (isDestroyed || isFinishing) return@runOnUiThread
+                        if (username == null) {
+                            Toast.makeText(this@McpHubActivity, R.string.mcp_github_bad_token, Toast.LENGTH_LONG).show()
+                        } else {
+                            McpSessionStore.github = GitHubSessionState(
+                                username = username,
+                                token = token,
+                                ownerRepo = current.ownerRepo,
+                                branch = current.branch,
+                                workflowFile = current.workflowFile
+                            )
+                            render()
+                            if (isValidGitHubRepo(current.ownerRepo)) refreshGitHubStatus()
+                        }
+                    }
+                }
+            }
+        if (current.connected) {
+            builder.setNeutralButton(R.string.mcp_github_disconnect) { _, _ ->
+                McpSessionStore.github = GitHubSessionState(
+                    ownerRepo = current.ownerRepo,
+                    branch = current.branch,
+                    workflowFile = current.workflowFile
+                )
+                render()
+            }
+        }
+        builder.show()
+    }
+
+    private fun openGitHubRepoDialog() = with(ui) {
+        val current = McpSessionStore.github
+        val repoInput = field(R.string.mcp_github_repo_hint, View.generateViewId()).apply {
+            setText(current.ownerRepo)
+        }
+        val branchInput = field(R.string.mcp_github_branch_hint, View.generateViewId()).apply {
+            setText(current.branch)
+        }
+        val workflowInput = field(R.string.mcp_github_workflow_label, View.generateViewId()).apply {
+            setText(current.workflowFile)
+        }
+        val box = column().apply {
+            setPadding(dp(20), dp(8), dp(20), 0)
+            line(label(R.string.mcp_github_repo_label, 13), 0)
+            line(repoInput, 4)
+            line(label(R.string.mcp_github_branch_hint, 13), 8)
+            line(branchInput, 4)
+            line(label(R.string.mcp_github_workflow_label, 13), 8)
+            line(workflowInput, 4)
+        }
+        AlertDialog.Builder(this@McpHubActivity)
+            .setTitle(R.string.mcp_github_repo_label)
+            .setView(box)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.mcp_github_save_repo) { _, _ ->
+                val repo = repoInput.text.toString().trim()
+                val branch = branchInput.text.toString().trim().ifEmpty { "main" }
+                val workflow = workflowInput.text.toString().trim().ifEmpty { "android.yml" }
+                if (!isValidGitHubRepo(repo) || !isValidGitHubBranch(branch) || !isValidWorkflowFile(workflow)) {
+                    Toast.makeText(this@McpHubActivity, R.string.mcp_github_bad_repo, Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                McpSessionStore.github = GitHubSessionState(
+                    username = current.username,
+                    token = current.token,
+                    ownerRepo = repo,
+                    branch = branch,
+                    workflowFile = workflow
+                )
+                render()
+                if (current.connected) refreshGitHubStatus()
+            }
+            .show()
+    }
+
+    private fun refreshGitHubStatus() {
+        val gh = McpSessionStore.github
+        if (!gh.connected || !isValidGitHubRepo(gh.ownerRepo)) return
+        busy = true
+        render()
+        worker.execute {
+            val snap = githubClient.fetchStatus(gh.token, gh.ownerRepo, gh.branch)
+            runOnUiThread {
+                busy = false
+                if (isDestroyed || isFinishing) return@runOnUiThread
+                if (snap == null) {
+                    Toast.makeText(this@McpHubActivity, R.string.mcp_github_status_error, Toast.LENGTH_LONG).show()
+                } else {
+                    McpSessionStore.github = GitHubSessionState(
+                        username = gh.username,
+                        token = gh.token,
+                        ownerRepo = gh.ownerRepo,
+                        branch = gh.branch,
+                        workflowFile = gh.workflowFile,
+                        snapshot = snap
+                    )
+                }
+                render()
+            }
+        }
+    }
+
+    private fun confirmRunCi() {
+        val gh = McpSessionStore.github
+        if (!gh.connected || !isValidGitHubRepo(gh.ownerRepo) || !isValidWorkflowFile(gh.workflowFile)) return
+        AlertDialog.Builder(this)
+            .setTitle(R.string.mcp_github_run_ci)
+            .setMessage(getString(R.string.mcp_github_run_ci_confirm, gh.workflowFile, gh.ownerRepo, gh.branch))
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                busy = true
+                render()
+                worker.execute {
+                    val ok = githubClient.dispatchWorkflow(gh.token, gh.ownerRepo, gh.workflowFile, gh.branch)
+                    runOnUiThread {
+                        busy = false
+                        if (isDestroyed || isFinishing) return@runOnUiThread
+                        Toast.makeText(
+                            this@McpHubActivity,
+                            if (ok) R.string.mcp_github_ci_started else R.string.mcp_github_ci_failed,
+                            Toast.LENGTH_LONG
+                        ).show()
+                        render()
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun openConnectorDialog(preset: McpConnectorPreset) = with(ui) {
+        val existing = McpSessionStore.connector(preset)
+        val urlInput = field(R.string.mcp_url_hint, View.generateViewId()).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setText(existing?.url ?: preset.defaultUrl)
+        }
+        val tokenInput = field(R.string.mcp_token_hint, View.generateViewId()).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            typeface = font
+            setText(existing?.token.orEmpty())
+        }
+        val box = column().apply {
+            setPadding(dp(20), dp(8), dp(20), 0)
+            line(label(R.string.mcp_url_label, 13), 0)
+            line(urlInput, 4)
+            line(label(R.string.mcp_token_label, 13), 8)
+            line(tokenInput, 4)
+        }
+        val builder = AlertDialog.Builder(this@McpHubActivity)
+            .setTitle(preset.title)
+            .setView(box)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.mcp_test_connection) { _, _ ->
+                val url = urlInput.text.toString().trim()
+                val token = tokenInput.text.toString().trim()
+                tokenInput.text.clear()
+                if (!isValidMcpEndpoint(url, token)) {
+                    Toast.makeText(this@McpHubActivity, R.string.mcp_bad_url, Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                Toast.makeText(this@McpHubActivity, R.string.mcp_testing, Toast.LENGTH_SHORT).show()
+                worker.execute {
+                    val result = remoteClient.probe(url, token)
+                    runOnUiThread {
+                        if (isDestroyed || isFinishing) return@runOnUiThread
+                        McpSessionStore.putConnector(
+                            McpConnectorState(
+                                preset = preset,
+                                url = url,
+                                token = token,
+                                connected = result.ok,
+                                toolCount = result.toolNames.size,
+                                lastError = !result.ok
+                            )
+                        )
+                        render()
+                    }
+                }
+            }
+        if (existing != null) {
+            builder.setNeutralButton(R.string.mcp_remove) { _, _ ->
+                McpSessionStore.removeConnector(preset)
+                render()
+            }
+        }
+        builder.show()
+    }
+
+    private fun openHttps(url: String) {
+        if (!url.startsWith("https://")) return
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+        } catch (_: ActivityNotFoundException) {
+        }
+    }
+}

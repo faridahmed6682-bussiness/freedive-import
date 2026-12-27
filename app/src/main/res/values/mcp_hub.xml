@@ -1,0 +1,109 @@
+<resources>
+    <item type="id" name="chat_mcp" />
+    <item type="id" name="mcp_tab_github" />
+    <item type="id" name="mcp_tab_integrations" />
+    <item type="id" name="mcp_tab_local" />
+    <item type="id" name="mcp_tab_skills" />
+    <item type="id" name="mcp_github_account" />
+    <item type="id" name="mcp_github_repo" />
+    <item type="id" name="mcp_github_branch" />
+    <item type="id" name="mcp_github_refresh" />
+    <item type="id" name="mcp_github_open" />
+    <item type="id" name="mcp_github_run_ci" />
+    <item type="id" name="mcp_local_toggle" />
+    <item type="id" name="mcp_local_check" />
+    <item type="id" name="mcp_skill_search" />
+
+    <string name="mcp_title">MCP</string>
+    <string name="mcp_tab_github">GitHub</string>
+    <string name="mcp_tab_integrations">Integrations</string>
+    <string name="mcp_tab_local">Local MCP</string>
+    <string name="mcp_tab_skills">Skills</string>
+
+    <string name="mcp_github_heading">GitHub sync</string>
+    <string name="mcp_github_account_label">GitHub account</string>
+    <string name="mcp_github_connect">Connect GitHub account</string>
+    <string name="mcp_github_repo_label">Repository</string>
+    <string name="mcp_github_repo_placeholder">owner/repository</string>
+    <string name="mcp_github_repo_hint">Set owner/repo (for example: user/app)</string>
+    <string name="mcp_github_branch_hint">Branch name (for example: main)</string>
+    <string name="mcp_github_sync_label">Sync status</string>
+    <string name="mcp_github_last_checked">Last checked %1$s</string>
+    <string name="mcp_github_not_checked">Not checked yet</string>
+    <string name="mcp_github_status_disconnected">Connect your GitHub token in memory to inspect commits, CI runs, and releases.</string>
+    <string name="mcp_github_status_connected">Connected as @%1$s. Tap refresh to check repository status.</string>
+    <string name="mcp_github_status_checking">Checking repository status…</string>
+    <string name="mcp_github_status_summary">Latest: %1$s\nCI: %2$s</string>
+    <string name="mcp_github_status_release">\nLatest release: %1$s</string>
+    <string name="mcp_github_status_error">Could not reach GitHub or check permissions.</string>
+    <string name="mcp_github_refresh">Refresh status</string>
+    <string name="mcp_github_open">Open on GitHub</string>
+    <string name="mcp_github_open_release">Open latest release</string>
+    <string name="mcp_github_run_ci">Run CI workflow on GitHub</string>
+    <string name="mcp_github_run_ci_confirm">Trigger %1$s on %2$s (%3$s)?</string>
+    <string name="mcp_github_ci_started">Workflow dispatch requested.</string>
+    <string name="mcp_github_ci_failed">Could not start workflow. Verify token scope (actions:write / workflow).</string>
+    <string name="mcp_github_workflow_label">Workflow file</string>
+    <string name="mcp_github_token_label">GitHub Personal Access Token</string>
+    <string name="mcp_github_token_hint">ghp_… or github_pat_…</string>
+    <string name="mcp_github_token_note">Your token stays in memory for this session and goes only to api.github.com.</string>
+    <string name="mcp_github_bad_repo">Use the format owner/repository.</string>
+    <string name="mcp_github_bad_token">Token could not be verified with GitHub.</string>
+    <string name="mcp_github_disconnect">Disconnect</string>
+    <string name="mcp_github_verify">Verify &amp; connect</string>
+    <string name="mcp_github_save_repo">Save</string>
+    <string name="mcp_github_checking_token">Verifying token…</string>
+    <string name="mcp_github_info_note">Freedive previews changes before acting. Tokens never touch disk or logs.</string>
+    <string name="mcp_github_ci_none">No recent runs</string>
+
+    <string name="mcp_integrations_note">Optional remote MCP servers stay off until you connect them. Tokens stay in memory only.</string>
+    <string name="mcp_connector_github_desc">Inspect repos, commits, CI runs, and releases</string>
+    <string name="mcp_connector_context7_desc">Fetch current official library documentation</string>
+    <string name="mcp_connector_notion_desc">Search and update Notion pages and databases</string>
+    <string name="mcp_connector_brave_desc">Live web search via Brave Search MCP</string>
+    <string name="mcp_connector_tavily_desc">Structured AI research search via Tavily MCP</string>
+    <string name="mcp_connector_workspace_desc">Gmail, Calendar, Drive, Docs and Sheets</string>
+    <string name="mcp_connector_custom_desc">Any HTTPS MCP URL or local Termux 127.0.0.1 server</string>
+    <string name="mcp_state_off">Off</string>
+    <string name="mcp_state_configured">Saved</string>
+    <string name="mcp_state_connected">Connected · %1$d tools</string>
+    <string name="mcp_state_failed">Connection failed</string>
+    <string name="mcp_url_label">MCP server URL</string>
+    <string name="mcp_url_hint">https://…/mcp</string>
+    <string name="mcp_token_label">API key or Bearer token (optional)</string>
+    <string name="mcp_token_hint">Paste token</string>
+    <string name="mcp_test_connection">Test connection</string>
+    <string name="mcp_testing">Testing…</string>
+    <string name="mcp_bad_url">Use HTTPS, or http://127.0.0.1 without a token.</string>
+    <string name="mcp_save">Save</string>
+    <string name="mcp_remove">Remove</string>
+
+    <string name="mcp_local_note">Runs only on this phone (127.0.0.1) with an ephemeral pairing token. No PC, no shell access, off by default.</string>
+    <string name="mcp_local_stopped">Server stopped</string>
+    <string name="mcp_local_running">Listening on %1$s</string>
+    <string name="mcp_local_start">Start local MCP</string>
+    <string name="mcp_local_stop">Stop local MCP</string>
+    <string name="mcp_local_token_label">Session pairing token</string>
+    <string name="mcp_local_show">Show token</string>
+    <string name="mcp_local_hide">Hide token</string>
+    <string name="mcp_local_copy">Copy token</string>
+    <string name="mcp_local_copied">Pairing token copied</string>
+    <string name="mcp_local_rotate">New token</string>
+    <string name="mcp_local_tools_title">Allowlisted mobile tools</string>
+    <string name="mcp_local_check">Check phone status now</string>
+    <string name="mcp_local_status_result">Battery: %1$d%% (%2$s)\nNetwork: %3$s\nScreen: %4$s</string>
+    <string name="mcp_local_charging">charging</string>
+    <string name="mcp_local_not_charging">on battery</string>
+    <string name="mcp_local_online">online</string>
+    <string name="mcp_local_offline">offline</string>
+    <string name="mcp_local_screen_on">active</string>
+    <string name="mcp_local_screen_off">off</string>
+    <string name="mcp_local_start_failed">Could not start local server on this phone.</string>
+
+    <string name="mcp_skills_note">Offline app skills stay on this phone and add up to 5 safe hints per step.</string>
+    <string name="mcp_skills_search_hint">Search skills (e.g. YouTube search, Wi-Fi)</string>
+    <string name="mcp_skills_search_btn">Search offline skills</string>
+    <string name="mcp_skills_empty">No matching offline skills found.</string>
+    <string name="mcp_skills_disabled">Bundled skills are turned off. Enable them in Skills settings.</string>
+    <string name="mcp_skills_open">Manage all Skills</string>
+</resources>

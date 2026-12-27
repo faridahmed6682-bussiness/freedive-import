@@ -1,0 +1,314 @@
+package dev.freedive
+
+import java.net.URI
+import java.net.URISyntaxException
+import java.util.concurrent.TimeUnit
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+
+private const val MCP_REMOTE_MAX_BYTES = 256 * 1024
+private const val GITHUB_MAX_BYTES = 128 * 1024
+private const val GITHUB_API_BASE = "https://api.github.com"
+
+private val ownerRepoRegex = Regex("""^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$""")
+private val branchRegex = Regex("""^[A-Za-z0-9_./-]{1,128}$""")
+private val workflowFileRegex = Regex("""^[A-Za-z0-9_.-]{1,100}\.ya?ml$""")
+
+internal enum class McpConnectorPreset(
+    val title: String,
+    val descriptionRes: Int,
+    val defaultUrl: String = ""
+) {
+    GITHUB("GitHub", R.string.mcp_connector_github_desc, "https://api.github.com"),
+    CONTEXT7("Context7", R.string.mcp_connector_context7_desc, "https://mcp.context7.com/mcp"),
+    NOTION("Notion", R.string.mcp_connector_notion_desc, "https://mcp.notion.com/mcp"),
+    BRAVE_SEARCH("Brave Search", R.string.mcp_connector_brave_desc, ""),
+    TAVILY("Tavily Search", R.string.mcp_connector_tavily_desc, ""),
+    GOOGLE_WORKSPACE("Google Workspace", R.string.mcp_connector_workspace_desc, ""),
+    CUSTOM("Custom MCP", R.string.mcp_connector_custom_desc, "")
+}
+
+// Validates MCP endpoint URLs: HTTPS everywhere, or loopback HTTP (127.0.0.1) without a token.
+internal fun isValidMcpEndpoint(rawUrl: String, token: String = ""): Boolean {
+    val trimmed = rawUrl.trim()
+    if (trimmed.length !in 1..512) return false
+    if (token.length > MAX_API_KEY_LENGTH || !token.all { it in '!'..'~' }) return false
+    val uri = try {
+        URI(trimmed)
+    } catch (_: URISyntaxException) {
+        return false
+    }
+    val host = uri.host ?: return false
+    val isHttps = uri.scheme == "https"
+    val isLoopback = uri.scheme == "http" && host == "127.0.0.1" && token.isEmpty()
+    if (!isHttps && !isLoopback) return false
+    if (uri.port != -1 && uri.port !in 1..65535) return false
+    if (uri.rawFragment != null || uri.userInfo != null) return false
+    return true
+}
+
+internal fun isValidGitHubRepo(ownerRepo: String): Boolean {
+    val trimmed = ownerRepo.trim()
+    if (!ownerRepoRegex.matches(trimmed)) return false
+    val (owner, repo) = trimmed.split('/', limit = 2)
+    return owner !in setOf(".", "..") && repo !in setOf(".", "..")
+}
+
+internal fun isValidGitHubBranch(branch: String): Boolean {
+    val trimmed = branch.trim()
+    return branchRegex.matches(trimmed) && !trimmed.contains("..") && !trimmed.startsWith('/') && !trimmed.endsWith('/')
+}
+
+internal fun isValidWorkflowFile(file: String): Boolean =
+    workflowFileRegex.matches(file.trim())
+
+internal class McpConnectorState(
+    val preset: McpConnectorPreset,
+    val url: String,
+    val token: String = "",
+    val connected: Boolean = false,
+    val toolCount: Int = 0,
+    val lastError: Boolean = false
+) {
+    override fun toString(): String = "McpConnectorState(${preset.name}, connected=$connected, tools=$toolCount)"
+}
+
+internal data class GitHubSyncSnapshot(
+    val commitSummary: String,
+    val ciSummary: String,
+    val latestReleaseTag: String? = null,
+    val latestReleaseUrl: String? = null,
+    val checkedAtMs: Long = System.currentTimeMillis()
+)
+
+internal class GitHubSessionState(
+    val username: String = "",
+    val token: String = "",
+    val ownerRepo: String = "",
+    val branch: String = "main",
+    val workflowFile: String = "android.yml",
+    val snapshot: GitHubSyncSnapshot? = null
+) {
+    val connected: Boolean get() = username.isNotBlank() && token.isNotBlank()
+    override fun toString(): String =
+        "GitHubSessionState(connected=$connected, repo=$ownerRepo, branch=$branch, token=redacted)"
+}
+
+// Holds all MCP Hub session state strictly in memory (tokens never touch disk or logs).
+internal object McpSessionStore {
+    @Volatile var github = GitHubSessionState()
+    private val connectors = LinkedHashMap<McpConnectorPreset, McpConnectorState>()
+    @Volatile var localToken: McpPairingToken = McpPairingToken.generate()
+    @Volatile var localHost: LoopbackMcpHost? = null
+
+    @Synchronized
+    fun connector(preset: McpConnectorPreset): McpConnectorState? = connectors[preset]
+
+    @Synchronized
+    fun putConnector(state: McpConnectorState) {
+        connectors[state.preset] = state
+    }
+
+    @Synchronized
+    fun removeConnector(preset: McpConnectorPreset) {
+        connectors.remove(preset)
+    }
+
+    @Synchronized
+    fun connectedCount(): Int {
+        var count = connectors.values.count { it.connected }
+        if (github.connected) count++
+        if (localHost != null) count++
+        return count
+    }
+
+    @Synchronized
+    fun rotateLocalToken(): McpPairingToken {
+        stopLocalHost()
+        return McpPairingToken.generate().also { localToken = it }
+    }
+
+    @Synchronized
+    fun startLocalHost(backend: MobileMcpBackend): LoopbackMcpHost {
+        localHost?.let { return it }
+        val host = LoopbackMcpHost(LocalMcpServer(backend), localToken)
+        host.start()
+        localHost = host
+        return host
+    }
+
+    @Synchronized
+    fun stopLocalHost() {
+        localHost?.close()
+        localHost = null
+    }
+}
+
+internal data class RemoteMcpProbeResult(
+    val ok: Boolean,
+    val toolNames: List<String> = emptyList(),
+    val error: String? = null
+)
+
+// Lightweight JSON-RPC 2.0 HTTP MCP probe client (no redirects, bounded reads, zero heavy SDKs).
+internal class RemoteMcpClient(
+    private val client: OkHttpClient = defaultMcpHttpClient()
+) {
+    fun probe(url: String, token: String = ""): RemoteMcpProbeResult {
+        val cleanUrl = url.trim()
+        val cleanToken = token.trim()
+        if (!isValidMcpEndpoint(cleanUrl, cleanToken)) {
+            return RemoteMcpProbeResult(false, error = "invalid_url")
+        }
+        val initBody = JSONObject()
+            .put("jsonrpc", "2.0")
+            .put("id", 1)
+            .put("method", "initialize")
+            .put(
+                "params",
+                JSONObject()
+                    .put("protocolVersion", MCP_PROTOCOL_VERSION)
+                    .put("capabilities", JSONObject())
+                    .put("clientInfo", JSONObject().put("name", "freedive-android").put("version", "1.0"))
+            )
+        if (postJsonRpc(cleanUrl, cleanToken, initBody) == null) {
+            return RemoteMcpProbeResult(false, error = "unreachable")
+        }
+        val listBody = JSONObject()
+            .put("jsonrpc", "2.0")
+            .put("id", 2)
+            .put("method", "tools/list")
+        val listReply = postJsonRpc(cleanUrl, cleanToken, listBody)
+            ?: return RemoteMcpProbeResult(true, emptyList())
+        val tools = listReply.optJSONObject("result")?.optJSONArray("tools") ?: JSONArray()
+        val names = mutableListOf<String>()
+        for (i in 0 until tools.length()) {
+            val name = tools.optJSONObject(i)?.optString("name")?.takeIf { it.isNotBlank() }
+            if (name != null) names.add(name)
+        }
+        return RemoteMcpProbeResult(true, names)
+    }
+
+    private fun postJsonRpc(url: String, token: String, payload: JSONObject): JSONObject? = try {
+        val req = Request.Builder()
+            .url(url)
+            .header("Accept", "application/json, text/event-stream")
+            .apply { if (token.isNotEmpty()) header("Authorization", "Bearer $token") }
+            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+        client.newCall(req).execute().use { res ->
+            if (res.code !in 200..299) return@use null
+            val bytes = res.body.byteStream().boundedBytes(MCP_REMOTE_MAX_BYTES) ?: return@use null
+            val raw = bytes.decodeToString(throwOnInvalidSequence = true).trim()
+            val jsonText = if (raw.startsWith("{")) raw else extractSseJson(raw) ?: return@use null
+            JSONObject(jsonText)
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun extractSseJson(raw: String): String? {
+        for (line in raw.lineSequence()) {
+            if (line.startsWith("data:")) {
+                val candidate = line.removePrefix("data:").trim()
+                if (candidate.startsWith("{")) return candidate
+            }
+        }
+        return null
+    }
+}
+
+// REST client for GitHub sync tab (strict HTTPS api.github.com, bounded replies, no token logging).
+internal class GitHubSyncClient(
+    private val client: OkHttpClient = defaultMcpHttpClient()
+) {
+    fun verifyAccount(token: String): String? {
+        val clean = token.trim()
+        if (clean.isEmpty() || clean.length > MAX_API_KEY_LENGTH || !clean.all { it in '!'..'~' }) return null
+        val json = getJson("$GITHUB_API_BASE/user", clean) ?: return null
+        return json.optString("login").takeIf { it.isNotBlank() }
+    }
+
+    fun fetchStatus(token: String, ownerRepo: String, branch: String): GitHubSyncSnapshot? {
+        val cleanRepo = ownerRepo.trim()
+        val cleanBranch = branch.trim()
+        if (!isValidGitHubRepo(cleanRepo) || !isValidGitHubBranch(cleanBranch)) return null
+        val branchJson = getJson("$GITHUB_API_BASE/repos/$cleanRepo/branches/$cleanBranch", token) ?: return null
+        val commitObj = branchJson.optJSONObject("commit")
+        val sha = commitObj?.optString("sha")?.take(7).orEmpty()
+        val message = commitObj?.optJSONObject("commit")?.optString("message")
+            ?.lineSequence()?.firstOrNull()?.trim()?.take(72).orEmpty()
+        val commitSummary = listOf(sha, message).filter { it.isNotBlank() }.joinToString(" · ").ifEmpty { "OK" }
+
+        val runsJson = getJson(
+            "$GITHUB_API_BASE/repos/$cleanRepo/actions/runs?branch=$cleanBranch&per_page=1", token
+        )
+        val firstRun = runsJson?.optJSONArray("workflow_runs")?.optJSONObject(0)
+        val ciSummary = if (firstRun == null) {
+            "none"
+        } else {
+            val status = firstRun.optString("status")
+            val conclusion = firstRun.optString("conclusion")
+            if (conclusion.isNotBlank() && conclusion != "null") conclusion else status.ifBlank { "unknown" }
+        }
+
+        val releaseJson = getJson("$GITHUB_API_BASE/repos/$cleanRepo/releases/latest", token)
+        val releaseTag = releaseJson?.optString("tag_name")?.takeIf { it.isNotBlank() }
+        val releaseUrl = releaseJson?.optString("html_url")?.takeIf { it.startsWith("https://github.com/") }
+        return GitHubSyncSnapshot(commitSummary, ciSummary, releaseTag, releaseUrl)
+    }
+
+    fun dispatchWorkflow(token: String, ownerRepo: String, workflowFile: String, branch: String): Boolean {
+        val cleanRepo = ownerRepo.trim()
+        val cleanBranch = branch.trim()
+        val cleanFile = workflowFile.trim()
+        if (!isValidGitHubRepo(cleanRepo) || !isValidGitHubBranch(cleanBranch) || !isValidWorkflowFile(cleanFile)) {
+            return false
+        }
+        return try {
+            val body = JSONObject().put("ref", cleanBranch).toString()
+                .toRequestBody("application/json; charset=utf-8".toMediaType())
+            val req = Request.Builder()
+                .url("$GITHUB_API_BASE/repos/$cleanRepo/actions/workflows/$cleanFile/dispatches")
+                .header("Accept", "application/vnd.github+json")
+                .header("Authorization", "Bearer ${token.trim()}")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .post(body)
+                .build()
+            client.newCall(req).execute().use { it.code == 204 || it.code in 200..299 }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun getJson(url: String, token: String): JSONObject? = try {
+        val req = Request.Builder()
+            .url(url)
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .apply { if (token.isNotBlank()) header("Authorization", "Bearer ${token.trim()}") }
+            .get()
+            .build()
+        client.newCall(req).execute().use { res ->
+            if (res.code !in 200..299) return@use null
+            val bytes = res.body.byteStream().boundedBytes(GITHUB_MAX_BYTES) ?: return@use null
+            JSONObject(bytes.decodeToString(throwOnInvalidSequence = true))
+        }
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun defaultMcpHttpClient(): OkHttpClient = OkHttpClient.Builder()
+    .connectTimeout(10, TimeUnit.SECONDS)
+    .readTimeout(15, TimeUnit.SECONDS)
+    .writeTimeout(10, TimeUnit.SECONDS)
+    .callTimeout(20, TimeUnit.SECONDS)
+    .followRedirects(false)
+    .followSslRedirects(false)
+    .retryOnConnectionFailure(false)
+    .build()
