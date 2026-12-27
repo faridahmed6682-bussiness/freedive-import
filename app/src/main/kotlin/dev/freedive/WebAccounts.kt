@@ -109,6 +109,9 @@ class WebAccountLogin : PipSettingsPage() {
     @SuppressLint("SetJavaScriptEnabled")
     @Suppress("DEPRECATION")
     private fun showLogin(provider: WebAccountProvider): Unit = with(ControlViews(this)) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+            return showMessage(provider, R.string.web_account_unsupported)
+        }
         val profile = ProfileStore.getInstance().getOrCreateProfile(provider.profile)
         this@WebAccountLogin.profile = profile
         val view = WebView(this@WebAccountLogin)
@@ -145,6 +148,7 @@ class WebAccountLogin : PipSettingsPage() {
             ): Boolean {
                 // Sign-in popups must stay in this provider's profile too,
                 // otherwise the popup would land in the default profile.
+                if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return false
                 val child = WebView(this@WebAccountLogin)
                 WebViewCompat.setProfile(child, provider.profile)
                 if (WebViewCompat.getProfile(child).name != provider.profile) {
@@ -224,7 +228,9 @@ class WebAccountLogin : PipSettingsPage() {
         }
 
         override fun onPageFinished(view: WebView, url: String) {
-            profile.cookieManager.flush()
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                profile.cookieManager.flush()
+            }
         }
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
@@ -237,7 +243,9 @@ class WebAccountLogin : PipSettingsPage() {
     }
 
     override fun onPause() {
-        profile?.cookieManager?.flush()
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+            profile?.cookieManager?.flush()
+        }
         super.onPause()
     }
 

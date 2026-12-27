@@ -136,7 +136,9 @@ private fun loadPairing(context: Context): FreePairing? {
     val blob = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         .getString(PREF_PAIRING, null) ?: return null
     return try {
-        val (iv, ciphertext) = blob.split(":", limit = 2)
+        val parts = blob.split(":", limit = 2)
+        if (parts.size != 2) return null
+        val (iv, ciphertext) = parts
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(
             Cipher.DECRYPT_MODE, secretKey(),
@@ -177,7 +179,8 @@ private fun checkPairing(pairing: FreePairing): Triple<Boolean, Boolean, Boolean
         .header("x-nexus-pairing", pairing.headerValue()).get().build()
     pairingClient.newCall(request).execute().use { response ->
         if (response.code !in 200..299) null else {
-            val json = JSONObject(response.body.string())
+            val bytes = response.body.byteStream().boundedBytes(16 * 1024) ?: return@use null
+            val json = JSONObject(bytes.decodeToString(throwOnInvalidSequence = true))
             Triple(
                 json.optBoolean("registered", false),
                 json.optBoolean("revoked", false),
@@ -201,7 +204,9 @@ private fun mintPairing(context: Context): FreePairing {
             .post("{}".toRequestBody("application/json; charset=utf-8".toMediaType())).build()
         val pairing = pairingClient.newCall(request).execute().use { response ->
             if (response.code !in 200..299) throw FreeModelFailure("visitor pairing HTTP ${response.code}")
-            val json = JSONObject(response.body.string())
+            val bytes = response.body.byteStream().boundedBytes(16 * 1024)
+                ?: throw FreeModelFailure("pairing reply too large")
+            val json = JSONObject(bytes.decodeToString(throwOnInvalidSequence = true))
             // A visitor mint must never hand back owner access.
             if (json.optBoolean("isOwner", false)) throw FreeModelFailure("owner pairing refused")
             val id = json.optString("pairingId")
@@ -235,7 +240,7 @@ internal fun wakeFreeServer() {
     Thread {
         try {
             val request = Request.Builder().url("$FREE_ORIGIN/api/free-tier/status").get().build()
-            pairingClient.newCall(request).execute().use { it.body.string() }
+            pairingClient.newCall(request).execute().use { /* wake only; discard body */ }
         } catch (_: Exception) {
             // Wake is best-effort; the pairing mint also wakes the server.
         }

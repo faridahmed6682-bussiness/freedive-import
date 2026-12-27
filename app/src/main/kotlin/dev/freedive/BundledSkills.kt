@@ -1,6 +1,7 @@
 package dev.freedive
 
 import android.content.Context
+import androidx.core.content.edit
 import java.util.Locale
 import org.json.JSONObject
 
@@ -52,7 +53,13 @@ internal object BundledSkills {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY, true)
 
     fun setEnabled(context: Context, value: Boolean) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY, value).apply()
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean(KEY, value) }
+    }
+
+    // Read-only offline skill search for on-device MCP tools.
+    fun search(context: Context, goal: String, pkg: String? = null, limit: Int = 5): List<String> {
+        if (limit <= 0 || !enabled(context)) return emptyList()
+        return select(rules(context), goal, pkg, limit)
     }
 
     // Experience entries in the same {name, notes} shape as user-written PipSkills.
