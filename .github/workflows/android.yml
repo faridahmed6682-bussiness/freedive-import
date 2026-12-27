@@ -7,6 +7,7 @@ on:
       - '**/*.md'
       - '.github/workflows/pages.yml'
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -253,3 +254,92 @@ jobs:
         run: |
           tail -70 device.log || true
           sudo dmesg | grep -Ei 'qemu|oom|killed process|segfault' | tail -20 || true
+  release:
+    name: Signed release
+    needs: devices
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.repository == 'faridahmed6682-bussiness/freedive-import'
+    concurrency:
+      group: freedive-release
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Decode pinned keystore
+        id: keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
+            echo "::warning::Signing secrets are not set yet; skipping signed release (nothing unsigned is published)."
+            echo "## Signed release skipped: signing secrets are not set yet" >> "$GITHUB_STEP_SUMMARY"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/freedive-release.keystore"
+          chmod 600 "$RUNNER_TEMP/freedive-release.keystore"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Build signed control release
+        if: steps.keystore.outputs.ready == 'true'
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/freedive-release.keystore
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -o pipefail
+          ./gradlew assembleControlRelease 2>&1 | tee /tmp/gradle-release.log
+      - name: Show failing lines
+        if: failure()
+        run: |
+          echo '## Release failure lines' >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          grep -E '^(e:|FAILURE|BUILD FAILED|.*FAILED$|.*[Ee]rror:)' /tmp/gradle-release.log 2>/dev/null | head -100 | tee -a "$GITHUB_STEP_SUMMARY" || true
+          tail -60 /tmp/gradle-release.log 2>/dev/null >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify signature and publish release APK
+        if: steps.keystore.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          apk=$(ls build/outputs/apk/control/release/*.apk)
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$signer" verify --print-certs "$apk" | tee /tmp/certs.txt
+          actual=$(grep -i 'Signer #1 certificate SHA-256 digest' /tmp/certs.txt | awk '{print $NF}' | tr '[:lower:]' '[:upper:]')
+          expected=$(printf '%s' "$EXPECTED_CERT_SHA256" | tr -d ':' | tr '[:lower:]' '[:upper:]')
+          test -n "$expected" || { echo "::error::ANDROID_SIGNING_CERT_SHA256 variable is not set"; exit 1; }
+          test "$actual" = "$expected" || { echo "::error::Signing certificate does not match the pinned certificate"; exit 1; }
+          version=$(grep '^freediveVersionName=' gradle.properties | cut -d= -f2)
+          cp "$apk" freedive-control-release.apk
+          sha256sum freedive-control-release.apk > freedive-control-release.apk.sha256
+          aapt=$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)
+          "$aapt" dump badging "$apk" | head -1 | grep -q "name='dev.freedive.control'" || { echo "::error::Unexpected package name"; exit 1; }
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "::warning::Release v$version already exists; bump freediveVersionCode and freediveVersionName for a new release. Skipping publish."
+            echo "## Release v$version already exists; publish skipped" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          prerelease=""
+          case "$version" in *beta*|*alpha*|*rc*) prerelease="--prerelease";; esac
+          gh release create "v$version" freedive-control-release.apk freedive-control-release.apk.sha256 \
+            --target "$GITHUB_SHA" $prerelease \
+            --title "Freedive v$version" \
+            --notes "Signed Freedive Control release APK (dev.freedive.control, Android 12+, pinned signing key). First install over a differently signed build needs an uninstall; later updates install directly."
+          echo "Release: https://github.com/${{ github.repository }}/releases/tag/v$version" >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove decoded keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/freedive-release.keystore"

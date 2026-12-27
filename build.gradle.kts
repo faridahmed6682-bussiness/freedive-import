@@ -52,10 +52,27 @@ android {
         versionName = providers.gradleProperty("freediveVersionName").get()
     }
 
+    signingConfigs {
+        create("release") {
+            // CI supplies the pinned keystore through the environment.
+            // Without it the release build stays unsigned (local checkouts).
+            val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+            if (!keystorePath.isNullOrBlank()) {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             // Keep source archives and Git checkouts reproducible.
             vcsInfo.include = false
+            if (!System.getenv("ANDROID_KEYSTORE_PATH").isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
         debug {
             versionNameSuffix = "-dev"
