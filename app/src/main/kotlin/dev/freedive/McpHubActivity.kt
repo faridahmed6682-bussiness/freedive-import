@@ -28,6 +28,7 @@ import androidx.core.view.isVisible
 import java.text.DateFormat
 import java.util.Date
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 // Unified MCP Hub matching Freedive's ControlViews color/button system and the pill-tab sync layout.
 class McpHubActivity : PipSettingsPage() {
@@ -36,6 +37,7 @@ class McpHubActivity : PipSettingsPage() {
     private val ui by lazy { ControlViews(this) }
     private val worker = Executors.newFixedThreadPool(2)
     private val githubClient = GitHubSyncClient()
+    private val deviceFlowClient = GitHubDeviceFlowClient()
     private val remoteClient = RemoteMcpClient()
     private var currentTab = Tab.GITHUB
     private var showLocalToken = false
@@ -43,6 +45,7 @@ class McpHubActivity : PipSettingsPage() {
     private var skillResults: List<String> = emptyList()
     private var lastDeviceStatus: String? = null
     private var busy = false
+    private var deviceFlowCancel: AtomicBoolean? = null
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -50,6 +53,7 @@ class McpHubActivity : PipSettingsPage() {
     }
 
     override fun onDestroy() {
+        deviceFlowCancel?.set(true)
         worker.shutdownNow()
         super.onDestroy()
     }
@@ -174,17 +178,43 @@ class McpHubActivity : PipSettingsPage() {
         line(title(R.string.mcp_github_heading, 22), 2)
 
         section(R.string.mcp_github_account_label)
-        val accountBtn = button(R.string.mcp_github_connect, R.id.mcp_github_account, card).apply {
+        val accountBtn = button(R.string.mcp_github_connect_app, R.id.mcp_github_account,
+            if (gh.connected) card else primaryText).apply {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            setTextColor(primaryText)
-            background = ripple(card, 16).also {
-                (it.getDrawable(0) as? GradientDrawable)?.setStroke(dp(1), stroke)
+            setTextColor(if (gh.connected) primaryText else ink)
+            if (gh.connected) {
+                background = ripple(card, 16).also {
+                    (it.getDrawable(0) as? GradientDrawable)?.setStroke(dp(1), stroke)
+                }
             }
-            text = if (gh.connected) "●  @${gh.username}" else getString(R.string.mcp_github_connect)
+            text = when {
+                gh.connected && gh.authLabel == NexusGitHubApp.NAME ->
+                    getString(R.string.mcp_github_connected_app, gh.username)
+                gh.connected -> "●  @${gh.username}"
+                else -> getString(R.string.mcp_github_connect_app)
+            }
             setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, R.drawable.model_expand, 0)
-            setOnClickListener { openGitHubAccountDialog() }
+            setOnClickListener {
+                if (gh.connected) openGitHubAccountDialog() else startGitHubDeviceFlow()
+            }
         }
         line(accountBtn, 6)
+        if (!gh.connected) {
+            row(
+                button(R.string.mcp_github_install_app, color = card).apply {
+                    setTextColor(mint)
+                    textSize = 13f
+                    setOnClickListener { openHttps(NexusGitHubApp.INSTALL_URL) }
+                },
+                button(R.string.mcp_github_use_token, color = card).apply {
+                    setTextColor(muted)
+                    textSize = 13f
+                    setOnClickListener { openGitHubAccountDialog() }
+                },
+                gap = 8,
+                stack = compact
+            )
+        }
 
         section(R.string.mcp_github_repo_label)
         val repoCard = LinearLayout(context).apply {
@@ -497,6 +527,127 @@ class McpHubActivity : PipSettingsPage() {
         }, 16)
     }
 
+    private fun startGitHubDeviceFlow() {
+        deviceFlowCancel?.set(true)
+        val cancelled = AtomicBoolean(false)
+        deviceFlowCancel = cancelled
+        Toast.makeText(this, R.string.mcp_github_device_starting, Toast.LENGTH_SHORT).show()
+        worker.execute {
+            val challenge = deviceFlowClient.requestChallenge()
+            runOnUiThread {
+                if (isDestroyed || isFinishing || cancelled.get()) return@runOnUiThread
+                if (challenge == null) {
+                    Toast.makeText(this, R.string.mcp_github_device_failed, Toast.LENGTH_LONG).show()
+                    return@runOnUiThread
+                }
+                showDeviceFlowDialog(challenge, cancelled)
+            }
+        }
+    }
+
+    private fun showDeviceFlowDialog(challenge: GitHubDeviceChallenge, cancelled: AtomicBoolean) = with(ui) {
+        val statusText = label(size = 13, color = mint).apply {
+            text = getString(R.string.mcp_github_device_waiting, challenge.expiresInSeconds)
+        }
+        val codeText = TextView(this@McpHubActivity).apply {
+            text = challenge.userCode
+            textSize = 26f
+            typeface = strong
+            gravity = Gravity.CENTER
+            setTextColor(primaryText)
+            background = shape(card, 14).apply { setStroke(dp(1), stroke) }
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+        }
+        val copyAndOpen = button(R.string.mcp_github_device_copy_open, color = primaryText).apply {
+            setTextColor(ink)
+            setOnClickListener {
+                val cm = getSystemService(ClipboardManager::class.java)
+                cm?.setPrimaryClip(ClipData.newPlainText("GitHub device code", challenge.userCode))
+                Toast.makeText(this@McpHubActivity, R.string.mcp_github_device_copied, Toast.LENGTH_SHORT).show()
+                if (isAllowedGitHubAuthUrl(challenge.verificationUri)) {
+                    openHttps(challenge.verificationUri)
+                }
+            }
+        }
+        val installBtn = button(R.string.mcp_github_install_app, color = card).apply {
+            setTextColor(mint)
+            textSize = 13f
+            setOnClickListener { openHttps(NexusGitHubApp.INSTALL_URL) }
+        }
+        val box = column().apply {
+            setPadding(dp(20), dp(10), dp(20), 0)
+            line(label(R.string.mcp_github_device_note, 13), 0)
+            line(codeText, 12)
+            line(copyAndOpen, 12)
+            line(installBtn, 8)
+            line(statusText, 12)
+        }
+        val dialog = AlertDialog.Builder(this@McpHubActivity)
+            .setTitle(R.string.mcp_github_device_title)
+            .setView(box)
+            .setNegativeButton(android.R.string.cancel) { _, _ -> cancelled.set(true) }
+            .setOnCancelListener { cancelled.set(true) }
+            .show()
+
+        worker.execute {
+            val pollResult = deviceFlowClient.awaitAuthorization(challenge, cancelled) { remaining ->
+                runOnUiThread {
+                    if (!isDestroyed && !isFinishing && dialog.isShowing) {
+                        statusText.text = getString(R.string.mcp_github_device_waiting, remaining)
+                    }
+                }
+            }
+            when (pollResult) {
+                is GitHubDevicePollResult.Authorized -> {
+                    val token = pollResult.tokenValue()
+                    val username = githubClient.verifyAccount(token)
+                    val repos = if (username != null) githubClient.listAccessibleRepos(token) else emptyList()
+                    runOnUiThread {
+                        if (isDestroyed || isFinishing) return@runOnUiThread
+                        dialog.dismiss()
+                        if (username == null) {
+                            Toast.makeText(this@McpHubActivity, R.string.mcp_github_bad_token, Toast.LENGTH_LONG).show()
+                        } else {
+                            val current = McpSessionStore.github
+                            val chosenRepo = current.ownerRepo.takeIf { isValidGitHubRepo(it) }
+                                ?: repos.firstOrNull().orEmpty()
+                            McpSessionStore.github = GitHubSessionState(
+                                username = username,
+                                token = token,
+                                ownerRepo = chosenRepo,
+                                branch = current.branch,
+                                workflowFile = current.workflowFile,
+                                authLabel = NexusGitHubApp.NAME,
+                                accessibleRepos = repos
+                            )
+                            render()
+                            if (isValidGitHubRepo(chosenRepo)) refreshGitHubStatus()
+                        }
+                    }
+                }
+                GitHubDevicePollResult.Cancelled -> Unit
+                GitHubDevicePollResult.Denied -> runOnUiThread {
+                    if (!isDestroyed && !isFinishing) {
+                        dialog.dismiss()
+                        Toast.makeText(this@McpHubActivity, R.string.mcp_github_device_denied, Toast.LENGTH_LONG).show()
+                    }
+                }
+                GitHubDevicePollResult.Expired -> runOnUiThread {
+                    if (!isDestroyed && !isFinishing) {
+                        dialog.dismiss()
+                        Toast.makeText(this@McpHubActivity, R.string.mcp_github_device_expired, Toast.LENGTH_LONG).show()
+                    }
+                }
+                is GitHubDevicePollResult.Failed -> runOnUiThread {
+                    if (!isDestroyed && !isFinishing) {
+                        dialog.dismiss()
+                        Toast.makeText(this@McpHubActivity, R.string.mcp_github_device_failed, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+    }
+
     private fun openGitHubAccountDialog() = with(ui) {
         val current = McpSessionStore.github
         val tokenInput = field(R.string.mcp_github_token_hint, View.generateViewId()).apply {
@@ -521,20 +672,25 @@ class McpHubActivity : PipSettingsPage() {
                 Toast.makeText(this@McpHubActivity, R.string.mcp_github_checking_token, Toast.LENGTH_SHORT).show()
                 worker.execute {
                     val username = githubClient.verifyAccount(token)
+                    val repos = if (username != null) githubClient.listAccessibleRepos(token) else emptyList()
                     runOnUiThread {
                         if (isDestroyed || isFinishing) return@runOnUiThread
                         if (username == null) {
                             Toast.makeText(this@McpHubActivity, R.string.mcp_github_bad_token, Toast.LENGTH_LONG).show()
                         } else {
+                            val chosenRepo = current.ownerRepo.takeIf { isValidGitHubRepo(it) }
+                                ?: repos.firstOrNull().orEmpty()
                             McpSessionStore.github = GitHubSessionState(
                                 username = username,
                                 token = token,
-                                ownerRepo = current.ownerRepo,
+                                ownerRepo = chosenRepo,
                                 branch = current.branch,
-                                workflowFile = current.workflowFile
+                                workflowFile = current.workflowFile,
+                                authLabel = "Token",
+                                accessibleRepos = repos
                             )
                             render()
-                            if (isValidGitHubRepo(current.ownerRepo)) refreshGitHubStatus()
+                            if (isValidGitHubRepo(chosenRepo)) refreshGitHubStatus()
                         }
                     }
                 }
@@ -552,7 +708,35 @@ class McpHubActivity : PipSettingsPage() {
         builder.show()
     }
 
-    private fun openGitHubRepoDialog() = with(ui) {
+    private fun openGitHubRepoDialog() {
+        val current = McpSessionStore.github
+        if (current.connected && current.accessibleRepos.isNotEmpty()) {
+            val items = current.accessibleRepos.toTypedArray()
+            AlertDialog.Builder(this)
+                .setTitle(R.string.mcp_github_pick_repo)
+                .setItems(items) { _, index ->
+                    val chosen = items[index]
+                    McpSessionStore.github = GitHubSessionState(
+                        username = current.username,
+                        token = current.token,
+                        ownerRepo = chosen,
+                        branch = current.branch,
+                        workflowFile = current.workflowFile,
+                        authLabel = current.authLabel,
+                        accessibleRepos = current.accessibleRepos
+                    )
+                    render()
+                    refreshGitHubStatus()
+                }
+                .setNeutralButton(R.string.mcp_github_enter_manual) { _, _ -> openManualRepoDialog() }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        } else {
+            openManualRepoDialog()
+        }
+    }
+
+    private fun openManualRepoDialog() = with(ui) {
         val current = McpSessionStore.github
         val repoInput = field(R.string.mcp_github_repo_hint, View.generateViewId()).apply {
             setText(current.ownerRepo)
@@ -589,7 +773,9 @@ class McpHubActivity : PipSettingsPage() {
                     token = current.token,
                     ownerRepo = repo,
                     branch = branch,
-                    workflowFile = workflow
+                    workflowFile = workflow,
+                    authLabel = current.authLabel,
+                    accessibleRepos = current.accessibleRepos
                 )
                 render()
                 if (current.connected) refreshGitHubStatus()
@@ -616,7 +802,9 @@ class McpHubActivity : PipSettingsPage() {
                         ownerRepo = gh.ownerRepo,
                         branch = gh.branch,
                         workflowFile = gh.workflowFile,
-                        snapshot = snap
+                        snapshot = snap,
+                        authLabel = gh.authLabel,
+                        accessibleRepos = gh.accessibleRepos
                     )
                 }
                 render()

@@ -40,6 +40,22 @@
     <string name="mcp_github_checking_token">正在验证令牌…</string>
     <string name="mcp_github_info_note">Freedive 会在操作前预览。令牌不会写入磁盘或日志。</string>
     <string name="mcp_github_ci_none">暂无近期运行</string>
+    <string name="mcp_github_connect_app">连接 Nexus Agent 6682</string>
+    <string name="mcp_github_install_app">在仓库上安装 Nexus Agent 6682</string>
+    <string name="mcp_github_use_token">改用令牌</string>
+    <string name="mcp_github_device_starting">正在启动 GitHub 登录…</string>
+    <string name="mcp_github_device_title">授权 Nexus Agent 6682</string>
+    <string name="mcp_github_device_note">复制此验证码并在 GitHub 上批准。私钥永远不会进入此应用。</string>
+    <string name="mcp_github_device_copy_open">复制并打开 GitHub</string>
+    <string name="mcp_github_device_copied">验证码已复制</string>
+    <string name="mcp_github_device_waiting">正在等待 GitHub 批准（剩余 %1$d 秒）…</string>
+    <string name="mcp_github_device_denied">已在 GitHub 上取消授权。</string>
+    <string name="mcp_github_device_expired">验证码已过期，请重试。</string>
+    <string name="mcp_github_device_failed">无法完成 GitHub 登录，请检查网络后重试。</string>
+    <string name="mcp_github_connected_app">●  @%1$s · Nexus Agent 6682</string>
+    <string name="mcp_github_pick_repo">选择仓库</string>
+    <string name="mcp_github_no_repos">暂未找到仓库，请先在仓库上安装 Nexus Agent 6682。</string>
+    <string name="mcp_github_enter_manual">手动输入</string>
 
     <string name="mcp_integrations_note">可选的远程 MCP 服务默认关闭，连接后启用。令牌仅保存在内存中。</string>
     <string name="mcp_connector_github_desc">查看仓库、提交、CI 运行和发布</string>

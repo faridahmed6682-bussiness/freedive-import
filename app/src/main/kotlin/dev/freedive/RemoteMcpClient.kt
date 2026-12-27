@@ -91,7 +91,9 @@ internal class GitHubSessionState(
     val ownerRepo: String = "",
     val branch: String = "main",
     val workflowFile: String = "android.yml",
-    val snapshot: GitHubSyncSnapshot? = null
+    val snapshot: GitHubSyncSnapshot? = null,
+    val authLabel: String = "",
+    val accessibleRepos: List<String> = emptyList()
 ) {
     val connected: Boolean get() = username.isNotBlank() && token.isNotBlank()
     override fun toString(): String =
@@ -233,6 +235,33 @@ internal class GitHubSyncClient(
         return json.optString("login").takeIf { it.isNotBlank() }
     }
 
+    // Lists repos accessible via either a GitHub App user token (ghu_) or a PAT.
+    fun listAccessibleRepos(token: String): List<String> {
+        val clean = token.trim()
+        if (clean.isEmpty()) return emptyList()
+        val found = LinkedHashSet<String>()
+        getJsonArray("$GITHUB_API_BASE/user/repos?sort=updated&per_page=50", clean)?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val full = arr.optJSONObject(i)?.optString("full_name").orEmpty()
+                if (isValidGitHubRepo(full)) found.add(full)
+            }
+        }
+        val installs = getJson("$GITHUB_API_BASE/user/installations", clean)?.optJSONArray("installations")
+        if (installs != null) {
+            for (i in 0 until minOf(installs.length(), 10)) {
+                val id = installs.optJSONObject(i)?.optLong("id", -1L) ?: -1L
+                if (id <= 0L) continue
+                val repos = getJson("$GITHUB_API_BASE/user/installations/$id/repositories?per_page=50", clean)
+                    ?.optJSONArray("repositories") ?: continue
+                for (j in 0 until repos.length()) {
+                    val full = repos.optJSONObject(j)?.optString("full_name").orEmpty()
+                    if (isValidGitHubRepo(full)) found.add(full)
+                }
+            }
+        }
+        return found.toList()
+    }
+
     fun fetchStatus(token: String, ownerRepo: String, branch: String): GitHubSyncSnapshot? {
         val cleanRepo = ownerRepo.trim()
         val cleanBranch = branch.trim()
@@ -283,6 +312,23 @@ internal class GitHubSyncClient(
         } catch (_: Exception) {
             false
         }
+    }
+
+    private fun getJsonArray(url: String, token: String): JSONArray? = try {
+        val req = Request.Builder()
+            .url(url)
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .apply { if (token.isNotBlank()) header("Authorization", "Bearer ${token.trim()}") }
+            .get()
+            .build()
+        client.newCall(req).execute().use { res ->
+            if (res.code !in 200..299) return@use null
+            val bytes = res.body.byteStream().boundedBytes(GITHUB_MAX_BYTES) ?: return@use null
+            JSONArray(bytes.decodeToString(throwOnInvalidSequence = true))
+        }
+    } catch (_: Exception) {
+        null
     }
 
     private fun getJson(url: String, token: String): JSONObject? = try {

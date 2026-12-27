@@ -55,6 +55,22 @@
     <string name="mcp_github_checking_token">Verifying token…</string>
     <string name="mcp_github_info_note">Freedive previews changes before acting. Tokens never touch disk or logs.</string>
     <string name="mcp_github_ci_none">No recent runs</string>
+    <string name="mcp_github_connect_app">Connect Nexus Agent 6682</string>
+    <string name="mcp_github_install_app">Install Nexus Agent 6682 on repos</string>
+    <string name="mcp_github_use_token">Use a token instead</string>
+    <string name="mcp_github_device_starting">Starting GitHub sign-in…</string>
+    <string name="mcp_github_device_title">Authorize Nexus Agent 6682</string>
+    <string name="mcp_github_device_note">Copy this code and approve on GitHub. Your private key never touches this app.</string>
+    <string name="mcp_github_device_copy_open">Copy code &amp; open GitHub</string>
+    <string name="mcp_github_device_copied">Code copied</string>
+    <string name="mcp_github_device_waiting">Waiting for approval on GitHub (%1$ds left)…</string>
+    <string name="mcp_github_device_denied">Authorization was cancelled on GitHub.</string>
+    <string name="mcp_github_device_expired">Sign-in code expired. Try again.</string>
+    <string name="mcp_github_device_failed">Could not complete GitHub sign-in. Check network and try again.</string>
+    <string name="mcp_github_connected_app">●  @%1$s · Nexus Agent 6682</string>
+    <string name="mcp_github_pick_repo">Choose a repository</string>
+    <string name="mcp_github_no_repos">No repositories found yet. Install Nexus Agent 6682 on your repos first.</string>
+    <string name="mcp_github_enter_manual">Enter manually</string>
 
     <string name="mcp_integrations_note">Optional remote MCP servers stay off until you connect them. Tokens stay in memory only.</string>
     <string name="mcp_connector_github_desc">Inspect repos, commits, CI runs, and releases</string>
