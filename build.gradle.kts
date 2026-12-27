@@ -72,6 +72,7 @@ dependencies {
     "controlImplementation"("com.google.mlkit:genai-prompt:1.0.0")
     "controlImplementation"("com.google.mlkit:text-recognition:16.0.1")
     "controlImplementation"("com.squareup.okhttp3:okhttp:5.3.2")
+    "controlImplementation"("androidx.webkit:webkit:1.12.1")
     "controlImplementation"("io.github.webrtc-sdk:android:150.7871.10")
     testImplementation("junit:junit:4.13.2")
     "testControlImplementation"("org.robolectric:robolectric:4.18.1")

@@ -291,8 +291,42 @@ class ModelSettings : PipSettingsPage() {
                 ModelProvider.DEEPSEEK)
             group(R.string.model_server, R.string.model_server_hint, R.drawable.model_server, R.id.model_servers,
                 ModelProvider.OLLAMA, ModelProvider.LM_STUDIO, ModelProvider.CUSTOM)
+            section(R.string.web_accounts_title)
+            line(label(R.string.web_accounts_note, 14), 12)
+            WebAccountProvider.entries.forEachIndexed { index, account ->
+                val detail = if (account.inAppLogin) R.string.web_account_detail
+                    else R.string.web_account_gemini_detail
+                line(option(account.title, detail, R.drawable.model_chat, R.drawable.model_next,
+                    account.button).apply {
+                    setOnClickListener { openWebAccount(account) }
+                }, if (index == 0) 12 else 8)
+            }
             line(label(R.string.model_disclosure, 14).apply { gravity = Gravity.CENTER }, 20)
         })
+    }
+
+    // Web accounts are account login only and never change the Pip model.
+    private fun openWebAccount(account: WebAccountProvider) {
+        when (webAccountAction(account, multiProfileSupported())) {
+            WebAccountAction.OPEN_LOGIN -> startActivity(WebAccountLogin.intent(this, account))
+            WebAccountAction.PROFILES_UNSUPPORTED -> AlertDialog.Builder(this)
+                .setTitle(account.title)
+                .setMessage(R.string.web_account_unsupported)
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+            WebAccountAction.BLOCKED_IN_APP -> AlertDialog.Builder(this)
+                .setTitle(account.title)
+                .setMessage(R.string.web_account_gemini_blocked)
+                .setPositiveButton(R.string.web_account_open_browser) { _, _ ->
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, account.url.toUri()))
+                    } catch (_: android.content.ActivityNotFoundException) {
+                    }
+                }
+                .setNeutralButton(R.string.web_account_use_key) { _, _ -> configure(ModelProvider.GEMINI, null) }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
     }
 
     private fun configure(provider: ModelProvider, previous: ModelSession?) {

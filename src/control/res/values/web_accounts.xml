@@ -1,0 +1,28 @@
+<resources>
+    <string name="web_accounts_title">Web accounts</string>
+    <string name="web_accounts_note">Sign in to a provider’s website in its own isolated profile, so accounts never mix. This is account login only — it does not power Pip. Pip still needs ChatGPT or OpenRouter sign-in above, or an API key.</string>
+    <string name="web_account_detail">Isolated sign-in · does not power Pip</string>
+    <string name="web_account_muse">Muse</string>
+    <string name="web_account_chatgpt">ChatGPT</string>
+    <string name="web_account_claude">Claude</string>
+    <string name="web_account_gemini">Gemini</string>
+    <string name="web_account_deepseek">DeepSeek</string>
+    <string name="web_account_grok">Grok</string>
+    <string name="web_account_perplexity">Perplexity</string>
+    <string name="web_account_kimi">Kimi</string>
+    <string name="web_account_gemini_detail">Google blocks sign-in inside apps</string>
+    <string name="web_account_gemini_blocked">Google does not allow signing in to Gemini inside an app. Open Gemini in your browser instead, or connect Gemini to Pip with an API key.</string>
+    <string name="web_account_open_browser">Open in browser</string>
+    <string name="web_account_use_key">Use an API key</string>
+    <string name="web_account_unsupported">This phone’s WebView does not support separate profiles, so sign-in is disabled here to keep accounts from mixing. Update Android System WebView, or use ChatGPT/OpenRouter sign-in or an API key above.</string>
+    <string name="web_account_login_note">Account login only — this does not power Pip. Pip needs ChatGPT/OpenRouter sign-in or an API key.</string>
+    <item type="id" name="web_account_muse" />
+    <item type="id" name="web_account_chatgpt" />
+    <item type="id" name="web_account_claude" />
+    <item type="id" name="web_account_gemini" />
+    <item type="id" name="web_account_deepseek" />
+    <item type="id" name="web_account_grok" />
+    <item type="id" name="web_account_perplexity" />
+    <item type="id" name="web_account_kimi" />
+    <item type="id" name="web_account_page" />
+</resources>
