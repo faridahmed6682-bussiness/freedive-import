@@ -39,7 +39,7 @@ jobs:
         run: |
           echo '## Gradle failure lines' >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          grep -E '^(e:|FAILURE|BUILD FAILED|.*FAILED$|.*error:)' /tmp/gradle.log | head -100 | tee -a "$GITHUB_STEP_SUMMARY" | while IFS= read -r line; do echo "::error::$line"; done || true
+          grep -E '^(e:|FAILURE|BUILD FAILED|.*FAILED$|.*[Ee]rror:)' /tmp/gradle.log | head -100 | tee -a "$GITHUB_STEP_SUMMARY" | while IFS= read -r line; do echo "::error::$line"; done || true
           tail -60 /tmp/gradle.log >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
       - name: Check packaged permission sets
