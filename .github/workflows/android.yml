@@ -135,7 +135,7 @@ jobs:
           if [ -n "$HEAD_COMMIT_TIMESTAMP" ]; then
             export SOURCE_DATE_EPOCH=$(date -u -d "$HEAD_COMMIT_TIMESTAMP" +%s)
           fi
-          ./gradlew :app:assembleRelease 2>&1 | tee /tmp/gradle-release.log
+          ./gradlew :app:assembleRelease -PfreediveAbiSplits=true 2>&1 | tee /tmp/gradle-release.log
       - name: Upload R8 mapping file
         if: steps.keystore.outputs.ready == 'true'
         uses: actions/upload-artifact@v7
@@ -159,26 +159,38 @@ jobs:
           EXPECTED_CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
         run: |
           set -euo pipefail
-          apk=$(ls app/build/outputs/apk/release/*.apk)
           signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
-          "$signer" verify --print-certs "$apk" | tee /tmp/certs.txt
-          actual=$(grep -iE 'certificate SHA-256 digest' /tmp/certs.txt | awk '{print $NF}' | tr '[:lower:]' '[:upper:]')
+          aapt=$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)
           expected=$(printf '%s' "$EXPECTED_CERT_SHA256" | tr -d ':' | tr '[:lower:]' '[:upper:]')
           test -n "$expected" || {
             echo "::error::ANDROID_SIGNING_CERT_SHA256 repository variable is not set"
             echo "## Release stopped: set ANDROID_SIGNING_CERT_SHA256 under Settings > Secrets and variables > Actions > Variables" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           }
-          test "$actual" = "$expected" || {
-            echo "::error::Signing certificate does not match the pinned certificate"
-            echo "## Release stopped: signing certificate SHA-256 mismatch" >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          }
+          mkdir -p release-assets
+          for apk in app/build/outputs/apk/release/*.apk; do
+            "$signer" verify --print-certs "$apk" > /tmp/certs.txt
+            actual=$(grep -i 'Signer #1 certificate SHA-256 digest' /tmp/certs.txt | awk '{print $NF}' | tr '[:lower:]' '[:upper:]')
+            test "$actual" = "$expected" || {
+              echo "::error::Signing certificate mismatch for $apk"
+              echo "## Release stopped: signing certificate SHA-256 mismatch" >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            }
+            "$aapt" dump badging "$apk" | head -1 | grep -q "name='dev.freedive.control'" || {
+              echo "::error::Unexpected package name in $apk"
+              exit 1
+            }
+            base=$(basename "$apk")
+            case "$base" in
+              *arm64-v8a*) target="freedive-control-arm64-v8a.apk" ;;
+              *armeabi-v7a*) target="freedive-control-armeabi-v7a.apk" ;;
+              *universal*) target="freedive-control-universal.apk" ;;
+              *) target="freedive-control-release.apk" ;;
+            esac
+            cp "$apk" "release-assets/$target"
+          done
+          (cd release-assets && sha256sum *.apk > SHA256SUMS.txt)
           version=$(grep '^freediveVersionName=' gradle.properties | cut -d= -f2)
-          cp "$apk" freedive-control-release.apk
-          sha256sum freedive-control-release.apk > freedive-control-release.apk.sha256
-          aapt=$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)
-          "$aapt" dump badging "$apk" | head -1 | grep -q "name='dev.freedive.control'" || { echo "::error::Unexpected package name"; exit 1; }
           if gh release view "v$version" >/dev/null 2>&1; then
             echo "::warning::Release v$version already exists; bump freediveVersionCode and freediveVersionName for a new release. Skipping publish."
             echo "## Release v$version already exists; publish skipped" >> "$GITHUB_STEP_SUMMARY"
@@ -186,10 +198,10 @@ jobs:
           fi
           prerelease=""
           case "$version" in *beta*|*alpha*|*rc*) prerelease="--prerelease";; esac
-          gh release create "v$version" freedive-control-release.apk freedive-control-release.apk.sha256 \
+          gh release create "v$version" release-assets/* \
             --target "$GITHUB_SHA" $prerelease \
             --title "Freedive v$version" \
-            --notes "Signed Freedive Control release APK (dev.freedive.control, Android 12+, pinned signing key). First install over a differently signed build needs an uninstall; later updates install directly."
+            --notes "Signed Freedive Control release APKs (dev.freedive.control, Android 12+, R8 minified, Baseline Profile, ABI splits for slim installs on 4/64 GB phones, pinned signing key)."
           echo "Release: https://github.com/${{ github.repository }}/releases/tag/v$version" >> "$GITHUB_STEP_SUMMARY"
       - name: Remove decoded keystore
         if: always()

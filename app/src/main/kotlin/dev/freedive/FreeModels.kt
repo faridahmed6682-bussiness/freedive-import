@@ -278,7 +278,8 @@ internal fun freeRequestAllowed(url: okhttp3.HttpUrl): Boolean =
  */
 internal class FreeLaneInterceptor(
     private val pairing: () -> FreePairing?,
-    private val remint: () -> FreePairing?
+    private val remint: () -> FreePairing?,
+    private val health: FreeLaneHealth = FreeLaneHealth()
 ) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val original = chain.request()
@@ -293,7 +294,7 @@ internal class FreeLaneInterceptor(
         val startedMs = System.currentTimeMillis()
         var reminted = false
         var last: Response? = null
-        for (lane in FREE_LANES) {
+        for (lane in health.orderedLanes(FREE_LANES)) {
             if (chain.call().isCanceled()) {
                 last?.close()
                 throw IOException("cancelled")
@@ -305,11 +306,13 @@ internal class FreeLaneInterceptor(
                 .apply { pairing()?.let { header("x-nexus-pairing", it.headerValue()) } }
                 .post(freeLaneBody(payload, lane).toRequestBody("application/json".toMediaType()))
                 .build()
+            val laneStartedMs = System.currentTimeMillis()
             // An IOException here means the dispatched request may already have
             // been processed: report it, never retry it on another lane.
             val response = chain.withReadTimeout(readMs.toInt(), TimeUnit.MILLISECONDS)
                 .proceed(request)
             if (response.code == 200) {
+                health.recordSuccess(lane.id, System.currentTimeMillis() - laneStartedMs)
                 last?.close()
                 return response
             }
@@ -321,20 +324,24 @@ internal class FreeLaneInterceptor(
                 if (refreshed != null) {
                     if (chain.call().isCanceled()) throw IOException("cancelled")
                     val retryReadMs = freeLaneReadTimeoutMs(System.currentTimeMillis() - startedMs) ?: break
+                    val retryStartedMs = System.currentTimeMillis()
                     val retry = chain.withReadTimeout(retryReadMs.toInt(), TimeUnit.MILLISECONDS)
                         .proceed(request.newBuilder()
                             .header("x-nexus-pairing", refreshed.headerValue())
                             .build())
                     if (retry.code == 200) {
+                        health.recordSuccess(lane.id, System.currentTimeMillis() - retryStartedMs)
                         last?.close()
                         return retry
                     }
+                    health.recordHttpFailure(lane.id, retry.code)
                     last?.close()
                     last = retry
                     continue
                 }
                 throw FreeModelFailure("visitor pairing rejected")
             }
+            health.recordHttpFailure(lane.id, response.code)
             last?.close()
             last = response
         }
@@ -357,7 +364,8 @@ private fun buildFreeModelSession(context: Context): Pair<ModelSession, ModelTra
                     null
                 }
             }
-        }
+        },
+        health = FreeLaneHealth.shared
     )
     val transport = ModelTransport(freeHttpClient(interceptor))
     val session = ModelSession(

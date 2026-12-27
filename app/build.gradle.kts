@@ -19,6 +19,17 @@ android {
         language { enableSplit = false }
     }
 
+    // Opt-in ABI splits shrink release APKs sharply for real phones (4/64 GB)
+    // while keeping default debug builds a single universal APK for emulators.
+    splits {
+        abi {
+            isEnable = providers.gradleProperty("freediveAbiSplits").map { it.toBoolean() }.getOrElse(false)
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = true
+        }
+    }
+
     defaultConfig {
         applicationId = "dev.freedive.control"
         minSdk = 31

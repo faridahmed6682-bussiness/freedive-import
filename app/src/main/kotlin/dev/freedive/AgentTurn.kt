@@ -242,7 +242,11 @@ If unclear, use {"answer":"brief clarification question?"}. If unsafe, use {"blo
     if (seconds != null) input.put("secondsBetweenActions", seconds)
     if (feedback != null) input.put("lastResult", feedback)
     if (!isolated && availableApps.isNotEmpty()) input.put("availableApps", JSONArray(availableApps))
-    if (!isolated && history.isNotEmpty()) input.put("history", JSONArray(history.takeLast(if (phone) 5 else AGENT_HISTORY_LIMIT)))
+    if (!isolated && history.isNotEmpty()) {
+        val compact = AgentContextSummary.compact(history, recentLimit = if (phone) 5 else AGENT_HISTORY_LIMIT)
+        input.put("history", JSONArray(compact.recent))
+        compact.earlierSummary?.let { input.put("earlierSummary", it) }
+    }
     if (page != null) {
         if (applications.isNotEmpty()) input.put("namedApps", JSONArray(applications))
         if (keyboard) input.put("keyboardVisible", true)

@@ -1,0 +1,20 @@
+# Lightweight ART Baseline Profile for faster cold start and smoother scrolling
+# on low-RAM (4 GB) Android 12+ devices. Valid profgen class-descriptor rules.
+Ldev/freedive/ControlActivity;
+Ldev/freedive/MainActivity;
+Ldev/freedive/PipSettingsPage;
+Ldev/freedive/ModelSettings;
+Ldev/freedive/ControlViews;
+Ldev/freedive/HomeScreen;
+Ldev/freedive/ControlService;
+Ldev/freedive/FreeModelsKt;
+Ldev/freedive/FreeLaneHealth;
+Ldev/freedive/FreeLaneInterceptor;
+Ldev/freedive/BundledSkills;
+Ldev/freedive/AgentTurnKt;
+Ldev/freedive/AgentContextSummary;
+Ldev/freedive/ActionReflection;
+Ldev/freedive/ModelSession;
+Ldev/freedive/PlannerClient;
+Ldev/freedive/WebAccountProvider;
+Ldev/freedive/LocalVoice;
