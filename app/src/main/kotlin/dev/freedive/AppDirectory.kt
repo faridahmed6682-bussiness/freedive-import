@@ -6,7 +6,6 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Process
 import android.os.UserHandle
 
@@ -48,7 +47,7 @@ internal class AppDirectory(context: Context, private val accepts: (String, Stri
         if (!accepts(label, activity.packageName)) return null
         val info = manager.getPackageInfo(activity.packageName, 0)
         if (info.applicationInfo?.uid != app.uid || info.packageName != activity.packageName) return null
-        val version = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+        val version = info.longVersionCode
         return LaunchableApp(label, info.packageName, activity.name, version, info.lastUpdateTime, app.uid)
     }
 

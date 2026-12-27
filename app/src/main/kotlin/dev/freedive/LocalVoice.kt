@@ -111,12 +111,8 @@ class LocalVoice internal constructor(
 ) {
     constructor(context: Context) : this(
         context::getString,
-        { Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context) },
-        {
-            if (Build.VERSION.SDK_INT >= 31) {
-                AndroidVoiceInput(SpeechRecognizer.createOnDeviceSpeechRecognizer(context), context)
-            } else null
-        }
+        { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) },
+        { AndroidVoiceInput(SpeechRecognizer.createOnDeviceSpeechRecognizer(context), context) }
     )
 
     private var active: Utterance? = null

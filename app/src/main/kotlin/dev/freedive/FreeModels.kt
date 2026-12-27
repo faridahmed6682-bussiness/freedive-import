@@ -317,10 +317,13 @@ internal class FreeLaneInterceptor(
                 // Pairing rejected before any processing: mint once, same lane.
                 reminted = true
                 response.close()
-                if (remint() != null) {
-                    val retry = chain.withReadTimeout(readMs.toInt(), TimeUnit.MILLISECONDS)
+                val refreshed = remint()
+                if (refreshed != null) {
+                    if (chain.call().isCanceled()) throw IOException("cancelled")
+                    val retryReadMs = freeLaneReadTimeoutMs(System.currentTimeMillis() - startedMs) ?: break
+                    val retry = chain.withReadTimeout(retryReadMs.toInt(), TimeUnit.MILLISECONDS)
                         .proceed(request.newBuilder()
-                            .apply { pairing()?.let { header("x-nexus-pairing", it.headerValue()) } }
+                            .header("x-nexus-pairing", refreshed.headerValue())
                             .build())
                     if (retry.code == 200) {
                         last?.close()
@@ -339,10 +342,10 @@ internal class FreeLaneInterceptor(
     }
 }
 
-internal fun freeModelSession(context: Context): ModelSession {
+private fun buildFreeModelSession(context: Context): Pair<ModelSession, ModelTransport> {
     wakeFreeServer()
-    ensureFreePairing(context)
     val appContext = context.applicationContext
+    ensureFreePairing(appContext)
     val interceptor = FreeLaneInterceptor(
         pairing = { loadPairing(appContext) },
         remint = {
@@ -356,11 +359,14 @@ internal fun freeModelSession(context: Context): ModelSession {
             }
         }
     )
-    return ModelSession(
-        freeModelConfig(), TokenRates(BigDecimal.ZERO, BigDecimal.ZERO),
-        ModelTransport(freeHttpClient(interceptor))
+    val transport = ModelTransport(freeHttpClient(interceptor))
+    val session = ModelSession(
+        freeModelConfig(), TokenRates(BigDecimal.ZERO, BigDecimal.ZERO), transport
     )
+    return session to transport
 }
+
+internal fun freeModelSession(context: Context): ModelSession = buildFreeModelSession(context).first
 
 /**
  * "Free models" row for the Choose a model page, built with the same
@@ -369,6 +375,7 @@ internal fun freeModelSession(context: Context): ModelSession {
  */
 internal fun ControlViews.freeModelsOption(onDone: (Boolean) -> Unit): Button {
     val activity = context as Activity
+    val appContext = activity.applicationContext
     return option(
         R.string.free_models, R.string.free_models_detail,
         R.drawable.model_route, R.drawable.model_next, R.id.login_free
@@ -377,14 +384,22 @@ internal fun ControlViews.freeModelsOption(onDone: (Boolean) -> Unit): Button {
             isEnabled = false
             text = itemText(R.string.free_models, context.getString(R.string.free_models_waiting))
             Thread {
-                val ok = try {
-                    ModelSession.current = freeModelSession(activity)
-                    true
+                val created = try {
+                    buildFreeModelSession(appContext)
                 } catch (_: Exception) {
-                    false
+                    null
                 }
                 activity.runOnUiThread {
-                    if (!activity.isDestroyed) onDone(ok)
+                    if (activity.isDestroyed || activity.isFinishing || !isAttachedToWindow) {
+                        created?.second?.close()
+                        return@runOnUiThread
+                    }
+                    if (created != null) {
+                        ModelSession.current = created.first
+                        onDone(true)
+                    } else {
+                        onDone(false)
+                    }
                 }
             }.start()
         }

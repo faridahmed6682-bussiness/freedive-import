@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.provider.MediaStore
@@ -68,10 +67,7 @@ fun PhoneTask.intent(context: Context? = null): Intent = when (this) {
         Destination.BROWSER -> app(Intent.CATEGORY_APP_BROWSER)
         Destination.CALENDAR -> app(Intent.CATEGORY_APP_CALENDAR)
         Destination.CONTACTS -> app(Intent.CATEGORY_APP_CONTACTS)
-        Destination.FILES -> {
-            if (Build.VERSION.SDK_INT < 29) throw ActivityNotFoundException()
-            app(Intent.CATEGORY_APP_FILES)
-        }
+        Destination.FILES -> app(Intent.CATEGORY_APP_FILES)
         Destination.GALLERY -> app(Intent.CATEGORY_APP_GALLERY)
         Destination.MUSIC -> app(Intent.CATEGORY_APP_MUSIC)
         Destination.APPS -> Intent(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS)

@@ -35,9 +35,9 @@ internal fun String.isQuestion() = question.containsMatchIn(this)
 
 // An immediate button change cannot establish a deadline, duration or future condition.
 private val timing = Regex(
-    """\b(?:if|unless|when|whenever|once|before|after|until|later|tomorrow|tonight|at|during|between|""" +
+    """(?<![\p{L}\p{M}\p{N}])(?:if|unless|when|whenever|once|before|after|until|later|tomorrow|tonight|at|during|between|""" +
         """every|next (?:week|month)|this (?:morning|evening|afternoon)|seconds|minutes?|hours?|days?|""" +
-        """(?:in|for) (?:a|one) second|mañana|después|demain|après|morgen|später)\b|""" +
+        """(?:in|for) (?:a|one) second|mañana|después|demain|après|morgen|später)(?![\p{L}\p{M}\p{N}])|""" +
         """\b\d+\s*(?:s|secs?|m|mins?|h|hrs?|am|pm)\b|明天|今晚|分钟|小时|如果|之后|以后|直到""",
     RegexOption.IGNORE_CASE
 )

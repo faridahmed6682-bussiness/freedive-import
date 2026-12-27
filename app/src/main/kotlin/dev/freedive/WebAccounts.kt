@@ -78,6 +78,7 @@ internal fun multiProfileSupported() = WebViewFeature.isFeatureSupported(WebView
  */
 class WebAccountLogin : PipSettingsPage() {
     private var web: WebView? = null
+    private val popups = mutableListOf<WebView>()
     private var profile: androidx.webkit.Profile? = null
 
     override fun onCreate(state: Bundle?) {
@@ -163,12 +164,26 @@ class WebAccountLogin : PipSettingsPage() {
                 }
                 profile.cookieManager.setAcceptThirdPartyCookies(child, true)
                 child.webViewClient = loginClient(provider, profile)
-                (parent.parent as? ViewGroup)?.addView(
-                    child, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f)
-                )
-                (resultMsg.obj as WebView.WebViewTransport).webView = child
+                val parentLayout = parent.parent as? ViewGroup
+                val transport = resultMsg.obj as? WebView.WebViewTransport
+                if (parentLayout == null || transport == null) {
+                    child.destroy()
+                    return false
+                }
+                popups.add(child)
+                parentLayout.addView(child, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+                transport.webView = child
                 resultMsg.sendToTarget()
                 return true
+            }
+
+            override fun onCloseWindow(window: WebView) {
+                if (popups.remove(window)) {
+                    (window.parent as? ViewGroup)?.removeView(window)
+                    window.stopLoading()
+                    window.webViewClient = WebViewClient()
+                    window.destroy()
+                }
             }
         }
         // Cookies live only in this provider's profile. Third-party cookies
@@ -213,6 +228,7 @@ class WebAccountLogin : PipSettingsPage() {
         }
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            popups.remove(view)
             (view.parent as? ViewGroup)?.removeView(view)
             view.destroy()
             if (web === view) web = null
@@ -233,6 +249,13 @@ class WebAccountLogin : PipSettingsPage() {
 
     override fun onDestroy() {
         // Destroy the view only; the profile keeps the sign-in for next time.
+        popups.forEach { child ->
+            (child.parent as? ViewGroup)?.removeView(child)
+            child.stopLoading()
+            child.webViewClient = WebViewClient()
+            child.destroy()
+        }
+        popups.clear()
         web?.let { view ->
             (view.parent as? ViewGroup)?.removeView(view)
             view.stopLoading()

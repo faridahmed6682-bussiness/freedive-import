@@ -129,6 +129,71 @@ class AuditVerificationTest {
         assertNull(plannerInputError(vi, labels))
     }
 
+    @Test fun unicodeOrdinalAndTimingPatternsMatchAccentedAndSymbolTokens() {
+        assertEquals(1, "open the 1º result".itemPosition())
+        assertEquals(2, "open the 2ª item".itemPosition())
+        assertEquals(1, "abre el 1º resultado".itemPosition())
+        assertTrue("tap Next mañana".hasTimingCondition())
+        assertTrue("tap Next después".hasTimingCondition())
+        assertTrue("tap Next après".hasTimingCondition())
+        assertTrue("tap Next später".hasTimingCondition())
+    }
+
+    @Test fun freeLaneRetryUsesRefreshedPairingDirectlyAndRespectsCancellation() {
+        var requests = 0
+        val seenHeaders = mutableListOf<String?>()
+        val chain = ScriptedChain(listOf(401, 200)) { req ->
+            requests++
+            seenHeaders += req.header("x-nexus-pairing")
+        }
+        val response = FreeLaneInterceptor(
+            pairing = { if (requests == 0) FreePairing("synthetic-old") else null },
+            remint = { FreePairing("synthetic-refreshed") }
+        ).intercept(chain)
+        assertEquals(200, response.code)
+        assertEquals(listOf("synthetic-old", "synthetic-refreshed"), seenHeaders)
+
+        var canceledRequests = 0
+        val cancelChain = ScriptedChain(listOf(401, 200)) { canceledRequests++ }
+        var threwCancel = false
+        try {
+            FreeLaneInterceptor(
+                pairing = { FreePairing("synthetic-old") },
+                remint = {
+                    cancelChain.sharedCall.cancel()
+                    FreePairing("synthetic-refreshed")
+                }
+            ).intercept(cancelChain)
+        } catch (e: java.io.IOException) {
+            threwCancel = e.message == "cancelled"
+        }
+        assertTrue("Expected cancelled IOException on 401 retry", threwCancel)
+        assertEquals(1, canceledRequests)
+    }
+
+    @Test fun browserSignInRespondsWithUtf8Charset() {
+        val message = "返回 Freedive 继续"
+        BrowserSignIn().use { server ->
+            val port = server.callback.substringAfter("://127.0.0.1:").substringBefore('/').toInt()
+            var received = ""
+            val client = Thread {
+                java.net.Socket("127.0.0.1", port).use { socket ->
+                    socket.soTimeout = 3000
+                    val out = socket.getOutputStream()
+                    out.write("GET /auth/callback?state=st1&code=code123 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".toByteArray(Charsets.US_ASCII))
+                    out.flush()
+                    received = socket.getInputStream().readBytes().toString(Charsets.UTF_8)
+                }
+            }
+            client.start()
+            val login = server.await("st1", message)
+            client.join(3000)
+            assertEquals("code123", login?.code)
+            assertTrue("Missing UTF-8 charset header: $received", received.contains("Content-Type: text/plain; charset=utf-8"))
+            assertTrue("Missing UTF-8 body text: $received", received.endsWith(message))
+        }
+    }
+
     private fun bodyUtf8(request: Request): String {
         val buf = okio.Buffer()
         request.body!!.writeTo(buf)
@@ -145,6 +210,7 @@ class AuditVerificationTest {
             .post("""{"model":"free:zai","stream":true,"messages":[]}"""
                 .toRequestBody("application/json".toMediaType()))
             .build()
+        val sharedCall: Call = okhttp3.OkHttpClient().newCall(req)
 
         override fun request(): Request = req
         override fun proceed(request: Request): Response {
@@ -159,7 +225,7 @@ class AuditVerificationTest {
         }
 
         override fun connection() = null
-        override fun call(): Call = okhttp3.OkHttpClient().newCall(req)
+        override fun call(): Call = sharedCall
         override fun connectTimeoutMillis() = 0
         override fun withConnectTimeout(timeout: Int, unit: java.util.concurrent.TimeUnit) = this
         override fun readTimeoutMillis() = 0

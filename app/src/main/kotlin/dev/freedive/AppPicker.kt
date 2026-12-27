@@ -3,7 +3,6 @@ package dev.freedive
 import android.app.Activity
 import android.app.AlertDialog
 import android.graphics.Color
-import android.os.Build
 import android.text.Editable
 import android.text.InputFilter
 import android.text.InputType
@@ -66,9 +65,7 @@ internal fun appPicker(
         orientation = LinearLayout.VERTICAL
         setPadding(dp(20), dp(8), dp(20), 0)
         importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-        if (Build.VERSION.SDK_INT >= 30) {
-            importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
-        }
+        importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
         addView(query, MATCH_PARENT, WRAP_CONTENT)
         addView(FrameLayout(activity).apply {
             addView(list, MATCH_PARENT, MATCH_PARENT)

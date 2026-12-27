@@ -72,11 +72,11 @@ internal class BrowserSignIn(provider: ModelProvider = ModelProvider.CHATGPT) : 
                 } catch (_: IOException) {
                     return@use
                 }
-                val body = message.toByteArray()
-                val headers = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\n" +
+                val body = message.toByteArray(Charsets.UTF_8)
+                val headers = "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\n" +
                     "Referrer-Policy: no-referrer\r\nConnection: close\r\nContent-Length: ${body.size}\r\n\r\n"
                 try {
-                    peer.getOutputStream().write(headers.toByteArray() + body)
+                    peer.getOutputStream().write(headers.toByteArray(Charsets.US_ASCII) + body)
                 } catch (_: IOException) {
                     // The browser may close as soon as the user returns.
                 }

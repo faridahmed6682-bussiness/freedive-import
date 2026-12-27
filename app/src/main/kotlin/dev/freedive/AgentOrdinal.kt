@@ -1,12 +1,18 @@
 package dev.freedive
 
-private val numbered = Regex("""\b([0-9]+)(?:st|nd|rd|th|e|ème|º|ª)\b|第\s*([0-9]+)""", RegexOption.IGNORE_CASE)
+private val numbered = Regex(
+    """(?<![\p{L}\p{M}\p{N}])([0-9]+)(?:st|nd|rd|th|e|ème|º|ª)(?![\p{L}\p{M}\p{N}])|第\s*([0-9]+)""",
+    RegexOption.IGNORE_CASE
+)
 private val words = listOf(
     "first|primer[oa]?|premi(?:er|ère)|erste[nr]?", "second|segund[oa]|deuxième|zweite[nr]?",
     "third|tercer[oa]?|troisième|dritte[nr]?", "fourth|cuart[oa]|quatrième|vierte[nr]?",
     "fifth|quint[oa]|cinquième|fünfte[nr]?", "sixth", "seventh", "eighth", "ninth", "tenth"
 ).mapIndexed { index, alternatives ->
-    Regex("""\b(?:$alternatives)\b|第\s*${"一二三四五六七八九十"[index]}(?![一二三四五六七八九十百])""", RegexOption.IGNORE_CASE)
+    Regex(
+        """(?<![\p{L}\p{M}\p{N}])(?:$alternatives)(?![\p{L}\p{M}\p{N}])|第\s*${"一二三四五六七八九十"[index]}(?![一二三四五六七八九十百])""",
+        RegexOption.IGNORE_CASE
+    )
 }
 
 private val openItem = Regex(
@@ -40,7 +46,7 @@ internal fun String.playbackPosition(): Int? {
     return index.takeIf { numbered.matches(number) || words.any { it.matches(number) } }
 }
 
-private val openDetail = Regex("""\b(?:open|abre|ouvre)\b|打开""", RegexOption.IGNORE_CASE)
+private val openDetail = Regex("""(?<![\p{L}\p{M}\p{N}])(?:open|abre|ouvre)(?![\p{L}\p{M}\p{N}])|打开""", RegexOption.IGNORE_CASE)
 
 // A selected row can remain on the list until the detail view arrives.
 internal fun AgentScreen.itemEvidence(request: String, label: String): Boolean {

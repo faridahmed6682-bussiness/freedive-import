@@ -50,7 +50,7 @@ class CommandTile : TileService() {
             state = Tile.STATE_INACTIVE
             label = getString(R.string.quick_tile)
             contentDescription = getString(R.string.quick_description)
-            if (Build.VERSION.SDK_INT >= 29) subtitle = applicationInfo.loadLabel(packageManager)
+            subtitle = applicationInfo.loadLabel(packageManager)
             updateTile()
         }
     }

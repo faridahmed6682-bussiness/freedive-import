@@ -282,7 +282,7 @@ class ModelSettings : PipSettingsPage() {
                     val arrow = if (expand) R.drawable.model_collapse else R.drawable.model_expand
                     heading.setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, arrow, 0)
                     if (expand) choices.doOnLayout {
-                        val bottom = it.rootWindowInsets.getInsets(WindowInsets.Type.systemBars()).bottom
+                        val bottom = it.rootWindowInsets?.getInsets(WindowInsets.Type.systemBars())?.bottom ?: 0
                         it.requestRectangleOnScreen(Rect(0, -heading.height, it.width, it.height + bottom + dp(12)))
                     }
                 }
@@ -578,7 +578,7 @@ class ModelSettings : PipSettingsPage() {
                     val arrow = if (expand) R.drawable.model_collapse else R.drawable.model_expand
                     setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, arrow, 0)
                     if (expand) options.doOnLayout {
-                        val bottom = it.rootWindowInsets.getInsets(WindowInsets.Type.systemBars()).bottom
+                        val bottom = it.rootWindowInsets?.getInsets(WindowInsets.Type.systemBars())?.bottom ?: 0
                         it.requestRectangleOnScreen(Rect(0, -height, it.width, it.height + bottom + dp(12)))
                     }
                 }

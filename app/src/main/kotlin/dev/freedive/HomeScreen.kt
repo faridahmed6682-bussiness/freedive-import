@@ -58,7 +58,7 @@ internal class HomeScreen(
 
     private fun heading(id: Int, size: Int = 21) = label(id, size).apply {
         typeface = strong
-        if (Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
+        isAccessibilityHeading = true
     }
 
     private fun button(id: Int, color: Int = panel, textColor: Int = Color.WHITE) = Button(context).apply {
@@ -249,13 +249,11 @@ internal class HomeScreen(
             val margin = dp(maxOf(20, (config.screenWidthDp - 500) / 2))
             setMargins(margin, dp(5), margin, dp(9))
         })
-        if (Build.VERSION.SDK_INT >= 30) {
-            surface.setOnApplyWindowInsetsListener { view, insets ->
-                val bars = insets.getInsets(WindowInsets.Type.systemBars() or
-                    WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
-                view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-                insets
-            }
+        surface.setOnApplyWindowInsetsListener { view, insets ->
+            val bars = insets.getInsets(WindowInsets.Type.systemBars() or
+                WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
         }
         val body = LinearLayout(context).apply {
             orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
@@ -458,9 +456,7 @@ internal class HomeScreen(
 
     private fun keyboardVisible(): Boolean {
         val insets = surface.rootWindowInsets ?: return false
-        if (Build.VERSION.SDK_INT >= 30) return insets.isVisible(WindowInsets.Type.ime())
-        @Suppress("DEPRECATION")
-        return insets.systemWindowInsetBottom > insets.stableInsetBottom
+        return insets.isVisible(WindowInsets.Type.ime())
     }
 
     // Measure only after the keyboard has closed and Stop has settled.

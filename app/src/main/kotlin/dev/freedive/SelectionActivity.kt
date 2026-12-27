@@ -67,9 +67,7 @@ class SelectionActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(22), dp(16), dp(22), dp(20))
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-            if (Build.VERSION.SDK_INT >= 30) {
-                importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
-            }
+            importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
         }
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(TextView(this).apply {
@@ -79,7 +77,7 @@ class SelectionActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             textSize = 17f
             setTextColor(mint)
-            if (Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
+            isAccessibilityHeading = true
         })
         content.addView(TextView(this).apply {
             id = R.id.selection_answer

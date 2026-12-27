@@ -242,7 +242,7 @@ internal class LivePeer(
         override fun onCreateFailure(message: String) = fail()
         override fun onSetFailure(message: String) = fail()
         override fun onCreateSuccess(offer: SessionDescription) = work {
-            connection!!.setLocalDescription(this, offer)
+            connection?.setLocalDescription(this, offer)
         }
         override fun onSetSuccess() = Unit
     }
@@ -251,7 +251,7 @@ internal class LivePeer(
         override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {
             if (state == PeerConnection.IceGatheringState.COMPLETE) work {
                 if (offered) return@work
-                val sdp = connection!!.localDescription.description
+                val sdp = connection?.localDescription?.description ?: return@work
                 check((gemini || sdp.contains("H264/")) && sdp.contains("m=video ") &&
                     sdp.contains("m=audio ") && sdp.contains("m=application "))
                 offered = true
@@ -275,15 +275,17 @@ internal class LivePeer(
     }
 
     fun answer(id: String, sdp: String) = work {
+        val peer = connection ?: return@work
         check(offered && session == null)
         session = LiveSessionEvents(id, gemini)
-        connection!!.setRemoteDescription(descriptions, SessionDescription(SessionDescription.Type.ANSWER, sdp))
+        peer.setRemoteDescription(descriptions, SessionDescription(SessionDescription.Type.ANSWER, sdp))
     }
 
     private val events = object : DataChannel.Observer {
         override fun onBufferedAmountChange(amount: Long) = Unit
         override fun onStateChange() = work {
-            when (channel!!.state()) {
+            val pipe = channel ?: return@work
+            when (pipe.state()) {
                 DataChannel.State.OPEN -> open = true
                 DataChannel.State.CLOSING, DataChannel.State.CLOSED -> fail()
                 else -> Unit
@@ -335,7 +337,7 @@ internal class LivePeer(
         if (!connected || event.length !in 1..MAX_EVENT_BYTES) return false
         work {
             val data = event.encodeToByteArray()
-            val pipe = channel!!
+            val pipe = channel ?: return@work
             check(data.size <= MAX_EVENT_BYTES && pipe.bufferedAmount() < MAX_EVENT_BYTES)
             check(pipe.send(DataChannel.Buffer(ByteBuffer.wrap(data), false)))
         }
@@ -344,14 +346,16 @@ internal class LivePeer(
 
     // The selected provider must confirm the session before capture starts.
     fun enableMedia(onEnabled: () -> Unit) = work {
-        val sender = videoSender!!
-        check(session != null && capture == null && channel!!.state() == DataChannel.State.OPEN)
+        val sender = videoSender ?: return@work
+        val pipe = channel ?: return@work
+        val rtc = factory ?: return@work
+        val graphics = egl?.eglBaseContext ?: return@work
+        check(session != null && capture == null && pipe.state() == DataChannel.State.OPEN)
         check(sender.currentDirection == RtpTransceiverDirection.SEND_ONLY)
-        val rtc = factory!!
         val source = rtc.createVideoSource(true).also { video = it }
         val track = rtc.createVideoTrack("screen", source).also { screen = it }
         check(sender.sender.setTrack(track, false))
-        val helper = checkNotNull(SurfaceTextureHelper.create("Pip screen", egl!!.eglBaseContext))
+        val helper = checkNotNull(SurfaceTextureHelper.create("Pip screen", graphics))
         texture = helper
         val sink = source.capturerObserver
         val capturer = ScreenCapturerAndroid(permission, projection)
@@ -376,12 +380,13 @@ internal class LivePeer(
                 if (!lastUpdate && !pacing.accept(frame.timestampNs, frame.rotatedWidth, frame.rotatedHeight)) return
                 val time = if (frame.timestampNs > 0) pacing.outputNs else System.nanoTime()
                 if (pacing.sampleDue(time)) work {
-                    connection!!.getStats(sender.sender) { report ->
+                    connection?.getStats(sender.sender) { report ->
+                        if (stopped.get()) return@getStats
                         val stream = report.statsMap.values.firstOrNull { it.type == "outbound-rtp" } ?: return@getStats
                         val count = stream.members["framesEncoded"] as? Number ?: return@getStats
                         val bytes = stream.members["bytesSent"] as? Number ?: return@getStats
-                        if (!stopped.get()) helper.handler.post {
-                            pacing.encoded(time, count.toLong(), bytes.toLong())
+                        helper.handler.post {
+                            if (!stopped.get()) pacing.encoded(time, count.toLong(), bytes.toLong())
                         }
                     }
                 }
@@ -412,13 +417,16 @@ internal class LivePeer(
         capturer.startCapture(width, height, MAX_FPS)
         if (Build.VERSION.SDK_INT < 34) displays.registerDisplayListener(rotation, worker)
         if (stopped.get()) return@work
-        check(mic!!.setEnabled(true))
-        connection!!.setAudioRecording(true)
-        connection!!.setAudioPlayout(true)
+        val peer = connection ?: return@work
+        val micTrack = mic ?: return@work
+        check(micTrack.setEnabled(true))
+        peer.setAudioRecording(true)
+        peer.setAudioPlayout(true)
         synchronized(stopped) {
             if (stopped.get()) return@work
-            audioDevice!!.setMicrophoneMute(false)
-            audioDevice!!.setSpeakerMute(false)
+            val device = audioDevice ?: return@work
+            device.setMicrophoneMute(false)
+            device.setSpeakerMute(false)
             main.post { if (!stopped.get()) onEnabled() }
             mediaStarted = true
             PipTiming.mark("media_started")
@@ -426,7 +434,8 @@ internal class LivePeer(
         // A negotiated encoder can still reject the first frame on some devices.
         worker.postDelayed({
             work {
-                connection!!.getStats(sender.sender) { report ->
+                connection?.getStats(sender.sender) { report ->
+                    if (stopped.get()) return@getStats
                     val sent = report.statsMap.values.any { stat ->
                         val bytes = stat.members["bytesSent"] as? Number
                         stat.type == "outbound-rtp" && bytes != null && bytes.toLong() > 0L
@@ -463,7 +472,7 @@ internal class LivePeer(
                 fail()
             }
         }, 4000)
-        capture!!.changeCaptureFormat(next.first, next.second, MAX_FPS)
+        capture?.changeCaptureFormat(next.first, next.second, MAX_FPS) ?: return
     }
 
     private val projection = object : MediaProjection.Callback() {

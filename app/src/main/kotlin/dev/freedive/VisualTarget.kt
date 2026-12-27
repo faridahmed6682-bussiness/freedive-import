@@ -16,9 +16,9 @@ private fun String.safeIconId(allowEditor: Boolean = false): Boolean {
 
 // A position, condition or comparison can depend on pixels away from the button.
 private val relativeIcon = Regex(
-    """\b(?:in|on|under|over|above|below|between|beside|near|by|behind|next|before|after|with|""" +
+    """(?<![\p{L}\p{M}\p{N}])(?:in|on|under|over|above|below|between|beside|near|by|behind|next|before|after|with|""" +
         """without|left|right|top|bottom|first|last|other|that|which|de|en|arriba|abajo|bajo|""" +
-        """sous|sur|daneben|über|unter)\b|上|下|左|右|旁|第|前|后|边|如果|当""", RegexOption.IGNORE_CASE
+        """sous|sur|daneben|über|unter)(?![\p{L}\p{M}\p{N}])|上|下|左|右|旁|第|前|后|边|如果|当""", RegexOption.IGNORE_CASE
 )
 
 internal fun AgentScreen.iconNeedsOnlyLocalPixels(goal: String): Boolean {

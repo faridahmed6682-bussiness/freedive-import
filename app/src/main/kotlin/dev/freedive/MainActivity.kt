@@ -334,8 +334,7 @@ open class MainActivity : Activity() {
         if (voice.isListening) return clearPreview(R.string.stopped)
         clearPendingControls()
         val field = home.input
-        if (field.hasFocus() && (Build.VERSION.SDK_INT < 30 ||
-                field.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true)) {
+        if (field.hasFocus() && field.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true) {
             getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(field.windowToken, 0)
         }
         // On Android 8, clearFocus can immediately focus the editor again.
