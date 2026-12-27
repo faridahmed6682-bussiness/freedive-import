@@ -109,7 +109,7 @@ class WebAccountLogin : PipSettingsPage() {
     @Suppress("DEPRECATION")
     private fun showLogin(provider: WebAccountProvider): Unit = with(ControlViews(this)) {
         val profile = ProfileStore.getInstance().getOrCreateProfile(provider.profile)
-        this.profile = profile
+        this@WebAccountLogin.profile = profile
         val view = WebView(this@WebAccountLogin)
         // Assign this provider's isolated profile before the WebView loads
         // anything, so its cookies and storage never mix with another account.
