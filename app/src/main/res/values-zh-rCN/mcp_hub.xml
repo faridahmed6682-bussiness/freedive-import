@@ -95,7 +95,7 @@
     <string name="mcp_connector_brave_desc">通过 Brave Search MCP 实时搜索</string>
     <string name="mcp_connector_tavily_desc">通过 Tavily 结构化研究搜索，密钥由你的代理保管</string>
     <string name="mcp_connector_exa_desc">通过 Exa MCP 语义网页搜索</string>
-    <string name="mcp_connector_workspace_desc">Gmail、日历、云端硬盘、文档和表格</string>
+    <string name="mcp_connector_workspace_desc">Gmail 搜索（只读）</string>
     <string name="mcp_connector_shizuku_desc">本地 127.0.0.1 Shizuku / Termux MCP 桥接</string>
     <string name="mcp_connector_custom_desc">任意 HTTPS MCP 地址或本地 Termux 127.0.0.1 服务</string>
     <string name="mcp_state_off">关闭</string>

@@ -340,7 +340,7 @@ internal val presetToolAllowlist: Map<McpConnectorPreset, List<String>> = mapOf(
     // Notion read-only search only; page writes never run automatically.
     McpConnectorPreset.NOTION to listOf("notion-search", "notion-ai-search"),
     // Google Workspace read-only search only; send/modify/delete never auto-run.
-    McpConnectorPreset.GOOGLE_WORKSPACE to listOf("search_threads", "search_files", "list_events", "search_events")
+    McpConnectorPreset.GOOGLE_WORKSPACE to listOf("search_threads")
 )
 
 internal fun extractLibraryName(goal: String): String {

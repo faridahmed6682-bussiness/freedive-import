@@ -282,15 +282,18 @@ class McpHubActivity : PipSettingsPage() {
     }
 
     private fun googleAuthFailed() {
+        // Cancel/failure must not wipe a previously working connection.
         Toast.makeText(this, R.string.mcp_oauth_failed, Toast.LENGTH_LONG).show()
-        McpSessionStore.putConnector(
-            McpConnectorState(
-                preset = McpConnectorPreset.GOOGLE_WORKSPACE,
-                url = GOOGLE_MCP_GMAIL_URL,
-                connected = false,
-                lastError = true
+        if (McpSessionStore.connector(McpConnectorPreset.GOOGLE_WORKSPACE)?.connected != true) {
+            McpSessionStore.putConnector(
+                McpConnectorState(
+                    preset = McpConnectorPreset.GOOGLE_WORKSPACE,
+                    url = GOOGLE_MCP_GMAIL_URL,
+                    connected = false,
+                    lastError = true
+                )
             )
-        )
+        }
         render()
     }
 

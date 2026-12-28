@@ -35,10 +35,7 @@ internal const val NOTION_OAUTH_REDIRECT = "dev.freedive.control:/oauth/notion"
 // URL/API field exists in the app. Read-only scopes only.
 internal const val GOOGLE_MCP_GMAIL_URL = "https://gmailmcp.googleapis.com/mcp/v1self"
 internal val GOOGLE_OAUTH_SCOPES = listOf(
-    "https://www.googleapis.com/auth/gmail.readonly",
-    "https://www.googleapis.com/auth/drive.readonly",
-    "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
-    "https://www.googleapis.com/auth/calendar.events.readonly"
+    "https://www.googleapis.com/auth/gmail.readonly"
 )
 
 internal data class McpOAuthTokens(
