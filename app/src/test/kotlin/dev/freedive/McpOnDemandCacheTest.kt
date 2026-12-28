@@ -1,6 +1,12 @@
 package dev.freedive
 
 import java.nio.file.Files
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -129,5 +135,112 @@ class McpOnDemandCacheTest {
         val (skillTools, skillPresets) = selectOnDemandMcpTools("How to configure Compose Gradle skill", connected)
         assertTrue(OnDemandMcpTool.SKILLS in skillTools)
         assertTrue(McpConnectorPreset.ANDROID_SKILLS in skillPresets)
+    }
+
+    @Test
+    fun remoteToolCallEnforcesReadOnlyAndParsesResult() {
+        assertTrue(isSafeReadOnlyRemoteTool("search_web"))
+        assertTrue(isSafeReadOnlyRemoteTool("get_docs"))
+        assertTrue(isSafeReadOnlyRemoteTool("list_skills"))
+        assertFalse(isSafeReadOnlyRemoteTool("delete_file"))
+        assertFalse(isSafeReadOnlyRemoteTool("send_email"))
+        assertFalse(isSafeReadOnlyRemoteTool("run_shell"))
+        assertFalse(isSafeReadOnlyRemoteTool("create_issue"))
+        assertFalse(isSafeReadOnlyRemoteTool("update_page"))
+        assertFalse(isSafeReadOnlyRemoteTool("tap"))
+
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            val req = chain.request()
+            val body = """{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"Result from MCP"}],"isError":false}}"""
+            Response.Builder()
+                .request(req)
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .body(body.toResponseBody("application/json".toMediaType()))
+                .build()
+        }.build()
+        val client = RemoteMcpClient(http)
+
+        val blocked = client.callTool("https://mcp.example.com/mcp", "tok", "delete_file", JSONObject())
+        assertFalse(blocked.ok)
+        assertEquals("tool_not_read_only", blocked.error)
+
+        val ok = client.callTool("https://mcp.example.com/mcp", "tok", "search_docs", JSONObject().put("query", "compose"))
+        assertTrue(ok.ok)
+        assertEquals("Result from MCP", ok.text)
+    }
+
+    @Test
+    fun chatContextRunnerExecutesMemorySkillsDeviceAndReadOnlyRemote() {
+        val dir = Files.createTempDirectory("freedive-mcp-runner-test").toFile()
+        try {
+            val cache = McpOnDemandCache(dir)
+            val mem = McpMemoryStore(cache)
+            assertEquals("https://example.com/docs", extractFirstHttpsUrl("Check https://example.com/docs."))
+            assertNull(extractFirstHttpsUrl("Check http://example.com/docs"))
+            assertNotNull(extractMemorySave("Remember my favorite tea is green tea"))
+            assertNotNull(extractMemorySave("মনে রাখো কাল মিটিং ১০টায়"))
+
+            val backend = object : MobileMcpBackend {
+                override fun deviceStatus() = MobileDeviceStatus(88, true, true, true, null)
+                override fun listInstalledApps(filter: String?) = emptyList<MobileAppEntry>()
+                override fun searchSkills(goal: String, pkg: String?, limit: Int) = listOf("Use Compose LazyColumn")
+            }
+            val fakeHttp = OkHttpClient.Builder().addInterceptor { chain ->
+                val body = """{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"Official Compose docs snippet"}],"isError":false}}"""
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }.build()
+            cache.put("manifest", McpConnectorPreset.ANDROID_SKILLS.name, "delete_all\nsearch_skills")
+            McpSessionStore.putConnector(
+                McpConnectorState(
+                    preset = McpConnectorPreset.ANDROID_SKILLS,
+                    url = "https://skills.example.com/mcp",
+                    token = "",
+                    connected = true,
+                    toolCount = 2
+                )
+            )
+            try {
+                val ctx = McpChatContextRunner.collectForChat(
+                    goal = "Remember my Compose guide preference",
+                    backend = backend,
+                    skillLookup = { listOf("Prefer remember for state") },
+                    memory = mem,
+                    cache = cache
+                )
+                assertNotNull(ctx)
+                assertTrue(ctx!!.getBoolean("memorySaved"))
+                assertEquals(1, ctx.getJSONArray("memoryNotes").length())
+
+                val skillCtx = McpChatContextRunner.collectForChat(
+                    goal = "How to use Compose skill",
+                    backend = backend,
+                    skillLookup = { listOf("Prefer remember for state") },
+                    remoteClient = RemoteMcpClient(fakeHttp),
+                    cache = cache,
+                    memory = mem,
+                    connectedPresets = setOf(McpConnectorPreset.ANDROID_SKILLS)
+                )
+                assertNotNull(skillCtx)
+                assertEquals(1, skillCtx!!.getJSONArray("skills").length())
+                assertEquals(1, skillCtx.getJSONArray("remoteResults").length())
+                assertEquals("search_skills", skillCtx.getJSONArray("remoteResults").getJSONObject(0).getString("tool"))
+
+                val turn = AgentTurn("How to use Compose skill", null, emptyList(), emptyList(), standalone = true, chatOnly = true, mcpContext = skillCtx)
+                val messages = turn.messages(ModelProvider.OPENAI)
+                assertTrue(messages.toString().contains("mcpContext"))
+            } finally {
+                McpSessionStore.removeConnector(McpConnectorPreset.ANDROID_SKILLS)
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }

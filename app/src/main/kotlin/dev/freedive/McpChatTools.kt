@@ -292,3 +292,178 @@ private fun defaultFetchClient(): OkHttpClient = OkHttpClient.Builder()
     .followSslRedirects(false)
     .retryOnConnectionFailure(false)
     .build()
+
+private val httpsUrlInText = Regex("""https://[^\s<>"')]+""", RegexOption.IGNORE_CASE)
+private val rememberSavePattern = Regex(
+    """^(?:please\s+)?(?:remember(?:\s+that)?|note\s*[:\-]|save\s+(?:this\s+)?note\s*[:\-]?|মনে\s*রাখো|মনে\s*রাখবেন|নোট\s*[:\-]|记住)\s+(.+)$""",
+    RegexOption.IGNORE_CASE
+)
+
+internal fun extractFirstHttpsUrl(goal: String): String? {
+    val raw = httpsUrlInText.find(goal)?.value ?: return null
+    val cleaned = raw.trimEnd('.', ',', ';', ')', ']')
+    return cleaned.takeIf { isSafePublicFetchUrl(it) }
+}
+
+internal fun extractMemorySave(goal: String): Pair<String, String>? {
+    val match = rememberSavePattern.matchEntire(goal.trim()) ?: return null
+    val note = match.groupValues[1].trim()
+    if (note.isEmpty() || note.length > MAX_MEMORY_NOTE_CHARS) return null
+    val key = note.lowercase()
+        .replace(Regex("""[^\p{L}\p{N}]+"""), "_")
+        .trim('_')
+        .take(32)
+        .ifEmpty { "note" }
+    return key to note
+}
+
+// Runs only the on-demand MCP tools matched to the user's current chat goal.
+// All outputs are returned strictly as untrusted read-only context data.
+internal object McpChatContextRunner {
+    private const val MAX_CHAT_FETCH_CHARS = 1_800
+    private const val MAX_CHAT_REMOTE_PRESETS = 2
+    private const val MAX_CHAT_REMOTE_CHARS = 1_200
+
+    fun collectForChat(
+        goal: String,
+        backend: MobileMcpBackend? = null,
+        skillLookup: ((String) -> List<String>)? = null,
+        remoteClient: RemoteMcpClient? = null,
+        cache: McpOnDemandCache? = null,
+        memory: McpMemoryStore = McpSessionStore.memoryStore,
+        thinking: SequentialThinkingTrace = McpSessionStore.thinkingTrace,
+        fetcher: SafeWebFetchClient = McpSessionStore.fetchClient,
+        connectedPresets: Set<McpConnectorPreset> = McpSessionStore.connectedPresetSet()
+    ): JSONObject? {
+        val (tools, presets) = selectOnDemandMcpTools(goal, connectedPresets)
+        if (tools.isEmpty() && presets.isEmpty()) return null
+
+        val ctx = JSONObject()
+        val queue = McpSessionStore.approvalQueue
+
+        if (OnDemandMcpTool.MEMORY in tools) {
+            extractMemorySave(goal)?.let { (key, note) ->
+                val saved = memory.save(key, note)
+                ctx.put("memorySaved", saved)
+                if (saved) ctx.put("memorySavedKey", key)
+                else ctx.put("memoryRejected", "Sensitive or invalid note not saved.")
+                queue.recordActivity("chat_memory_save", if (saved) "Saved note key=$key" else "Rejected note")
+            }
+            val recalled = memory.recall(query = "", limit = 5)
+            if (recalled.isNotEmpty()) {
+                val arr = JSONArray()
+                for ((k, v) in recalled) arr.put(JSONObject().put("key", k).put("note", v))
+                ctx.put("memoryNotes", arr)
+                queue.recordActivity("chat_memory_recall", "Loaded ${recalled.size} note(s)")
+            }
+        }
+
+        if (OnDemandMcpTool.FETCH_URL in tools) {
+            extractFirstHttpsUrl(goal)?.let { url ->
+                when (val fetched = fetcher.fetch(url)) {
+                    is FetchToolResult.Ok -> {
+                        ctx.put(
+                            "fetchedPage",
+                            JSONObject()
+                                .put("url", fetched.url)
+                                .put("fromCache", fetched.fromCache)
+                                .put("text", fetched.text.take(MAX_CHAT_FETCH_CHARS))
+                        )
+                        queue.recordActivity("chat_fetch_url", if (fetched.fromCache) "Cache hit" else "Fetched page")
+                    }
+                    is FetchToolResult.Error -> {
+                        ctx.put("fetchError", fetched.reason)
+                        queue.recordActivity("chat_fetch_url", "Blocked/failed: ${fetched.reason}")
+                    }
+                }
+            }
+        }
+
+        if (OnDemandMcpTool.SEQUENTIAL_THINK in tools) {
+            val plan = buildMobileTaskPlan(goal, emptyList())
+            val trace = thinking.record("Analyzing chat goal: ${goal.take(120)}", nextNeeded = false, stepNumber = 1)
+            val steps = JSONArray()
+            for (step in plan.steps) steps.put(step.summary)
+            ctx.put("thinkingSteps", steps)
+            ctx.put("thoughtCount", trace.optInt("totalSteps"))
+            queue.recordActivity("chat_think", "Recorded reasoning step")
+        }
+
+        if (OnDemandMcpTool.SKILLS in tools && skillLookup != null) {
+            val skills = skillLookup(goal).take(3)
+            if (skills.isNotEmpty()) {
+                ctx.put("skills", JSONArray(skills))
+                queue.recordActivity("chat_skills", "Loaded ${skills.size} skill hint(s)")
+            }
+        }
+
+        if (OnDemandMcpTool.DEVICE_STATUS in tools && backend != null) {
+            val st = backend.deviceStatus()
+            ctx.put(
+                "deviceStatus",
+                JSONObject()
+                    .put("batteryPercent", st.batteryPercent)
+                    .put("charging", st.charging)
+                    .put("online", st.online)
+                    .put("screenInteractive", st.screenInteractive)
+            )
+            queue.recordActivity("chat_device_status", "Read phone status")
+        }
+
+        if (presets.isNotEmpty()) {
+            val remoteResults = JSONArray()
+            if (McpConnectorPreset.GITHUB in presets) {
+                val gh = McpSessionStore.github
+                if (gh.connected && gh.snapshot != null) {
+                    val snap = gh.snapshot
+                    remoteResults.put(
+                        JSONObject()
+                            .put("connector", "GitHub")
+                            .put("repo", gh.ownerRepo)
+                            .put("latest", snap.commitSummary)
+                            .put("ci", snap.ciSummary)
+                            .apply { snap.latestReleaseTag?.let { put("release", it) } }
+                    )
+                }
+            }
+            if (remoteClient != null) {
+                var called = 0
+                for (preset in presets) {
+                    if (preset == McpConnectorPreset.GITHUB || called >= MAX_CHAT_REMOTE_PRESETS) continue
+                    val state = McpSessionStore.connector(preset) ?: continue
+                    if (!state.connected) continue
+                    val cachedTools = cache?.get("manifest", preset.name)
+                        ?.lineSequence()
+                        ?.map { it.trim() }
+                        ?.filter { it.isNotEmpty() }
+                        ?.toList()
+                        .orEmpty()
+                    val selectedTool = cachedTools.firstOrNull { isSafeReadOnlyRemoteTool(it) } ?: continue
+                    val callRes = remoteClient.callTool(
+                        url = state.url,
+                        token = state.token,
+                        toolName = selectedTool,
+                        arguments = JSONObject().put("query", goal.take(200)),
+                        readOnlyOnly = true,
+                        maxTextChars = MAX_CHAT_REMOTE_CHARS
+                    )
+                    called++
+                    if (callRes.ok && callRes.text.isNotBlank()) {
+                        remoteResults.put(
+                            JSONObject()
+                                .put("connector", preset.title)
+                                .put("tool", selectedTool)
+                                .put("text", callRes.text)
+                        )
+                        queue.recordActivity("chat_remote_mcp", "${preset.title}: $selectedTool ok")
+                    } else {
+                        queue.recordActivity("chat_remote_mcp", "${preset.title}: ${callRes.error ?: "empty"}")
+                    }
+                }
+            }
+            if (remoteResults.length() > 0) ctx.put("remoteResults", remoteResults)
+        }
+
+        return if (ctx.length() > 0) ctx else null
+    }
+}

@@ -440,27 +440,50 @@ class ControlActivity : Activity() {
         if (!standaloneMessage(text)) return cancel(R.string.model_refused)
         if (mode != ChatMode.TEXT && text.asksAboutScreen()) return cancel(R.string.agent_ask_over_app)
         val chat = mode == ChatMode.TEXT
-        val turn = AgentTurn(text, null, emptyList(), emptyList(), standalone = true, chatOnly = chat,
+        val baseTurn = AgentTurn(text, null, emptyList(), emptyList(), standalone = true, chatOnly = chat,
             previous = if (chat) ChatTasks.chatContext() else null)
         val stopRequest: () -> Unit
-        val request: () -> PlannerResult
+        val request: (AgentTurn) -> PlannerResult
         if (session.config.isRealtime) {
             if (!session.config.isValid) return cancel(R.string.model_invalid)
             val channel = session.connectRealtime()
             stopRequest = channel::close
-            request = { channel.use { it.next(turn) } }
+            request = { activeTurn -> channel.use { it.next(activeTurn) } }
         } else {
             val client = session.newRequest()
             stopRequest = client::cancel
-            request = { client.next(turn) }
+            request = { activeTurn -> client.next(activeTurn) }
         }
+        val appCtx = applicationContext
+        val remoteMcp = if (chat) RemoteMcpClient() else null
         pending = stopRequest
         home.render(text)
         updateActions()
         status.text = getString(R.string.model_pending, session.config.model)
         worker.execute {
-            if (ModelSession.current !== session) stopRequest()
-            val result = request()
+            if (ModelSession.current !== session || stopRequest !== pending) {
+                stopRequest()
+                return@execute
+            }
+            val turn = if (chat) {
+                val mcpCache = McpSessionStore.ensureCache(McpOnDemandCache.get(appCtx))
+                val mcpCtx = McpChatContextRunner.collectForChat(
+                    goal = text,
+                    backend = AndroidMobileMcpBackend(appCtx),
+                    skillLookup = { goalText ->
+                        if (BundledSkills.enabled(appCtx)) BundledSkills.search(appCtx, goalText, limit = 3)
+                        else emptyList()
+                    },
+                    remoteClient = remoteMcp,
+                    cache = mcpCache
+                )
+                if (ModelSession.current !== session || stopRequest !== pending) {
+                    stopRequest()
+                    return@execute
+                }
+                baseTurn.copy(mcpContext = mcpCtx)
+            } else baseTurn
+            val result = request(turn)
             runOnUiThread {
                 if (stopRequest !== pending) return@runOnUiThread
                 pending = null

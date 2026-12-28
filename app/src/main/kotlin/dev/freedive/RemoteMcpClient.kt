@@ -202,7 +202,31 @@ internal data class RemoteMcpProbeResult(
     val error: String? = null
 )
 
-// Lightweight JSON-RPC 2.0 HTTP MCP probe client (no redirects, bounded reads, zero heavy SDKs).
+internal data class RemoteMcpToolCallResult(
+    val ok: Boolean,
+    val text: String = "",
+    val error: String? = null
+)
+
+private val remoteToolNameRegex = Regex("""^[A-Za-z0-9_.:-]{1,80}$""")
+private val readOnlyToolWord = Regex(
+    """(?:^|[_.-])(?:search|find|query|get|list|fetch|resolve|docs?|lookup|read|status|info|describe|show)(?:$|[_.-])""",
+    RegexOption.IGNORE_CASE
+)
+private val mutatingToolWord = Regex(
+    """(?:^|[_.-])(?:delete|del|remove|send|post|create|update|write|edit|patch|put|exec|shell|bash|cmd|run|install|uninstall|push|commit|merge|deploy|pay|buy|transfer|grant|auth|login|logout|tap|click|type|swipe|scroll|drop|reset)(?:$|[_.-])""",
+    RegexOption.IGNORE_CASE
+)
+
+// Automatic in-app chat execution is restricted strictly to read-only/search remote tools.
+internal fun isSafeReadOnlyRemoteTool(toolName: String): Boolean {
+    val clean = toolName.trim()
+    if (!remoteToolNameRegex.matches(clean)) return false
+    if (mutatingToolWord.containsMatchIn(clean)) return false
+    return readOnlyToolWord.containsMatchIn(clean)
+}
+
+// Lightweight JSON-RPC 2.0 HTTP MCP client (no redirects, bounded reads, zero heavy SDKs).
 internal class RemoteMcpClient(
     private val client: OkHttpClient = defaultMcpHttpClient()
 ) {
@@ -239,6 +263,67 @@ internal class RemoteMcpClient(
             if (name != null) names.add(name)
         }
         return RemoteMcpProbeResult(true, names)
+    }
+
+    fun callTool(
+        url: String,
+        token: String,
+        toolName: String,
+        arguments: JSONObject,
+        readOnlyOnly: Boolean = true,
+        maxTextChars: Int = 1_200
+    ): RemoteMcpToolCallResult {
+        val cleanUrl = url.trim()
+        val cleanToken = token.trim()
+        val cleanTool = toolName.trim()
+        if (!isValidMcpEndpoint(cleanUrl, cleanToken)) {
+            return RemoteMcpToolCallResult(false, error = "invalid_url")
+        }
+        if (!remoteToolNameRegex.matches(cleanTool)) {
+            return RemoteMcpToolCallResult(false, error = "invalid_tool_name")
+        }
+        if (readOnlyOnly && !isSafeReadOnlyRemoteTool(cleanTool)) {
+            return RemoteMcpToolCallResult(false, error = "tool_not_read_only")
+        }
+        val body = JSONObject()
+            .put("jsonrpc", "2.0")
+            .put("id", 3)
+            .put(
+                "method",
+                "tools/call"
+            )
+            .put(
+                "params",
+                JSONObject()
+                    .put("name", cleanTool)
+                    .put("arguments", arguments)
+            )
+        val reply = postJsonRpc(cleanUrl, cleanToken, body)
+            ?: return RemoteMcpToolCallResult(false, error = "unreachable")
+        if (reply.has("error")) {
+            return RemoteMcpToolCallResult(false, error = "remote_error")
+        }
+        val resultObj = reply.optJSONObject("result")
+            ?: return RemoteMcpToolCallResult(false, error = "malformed_reply")
+        if (resultObj.optBoolean("isError", false)) {
+            return RemoteMcpToolCallResult(false, error = "tool_error")
+        }
+        val contentArr = resultObj.optJSONArray("content")
+        val text = if (contentArr != null && contentArr.length() > 0) {
+            buildString {
+                for (i in 0 until minOf(contentArr.length(), 4)) {
+                    val item = contentArr.optJSONObject(i) ?: continue
+                    val part = item.optString("text")
+                    if (part.isNotBlank()) {
+                        if (isNotEmpty()) append('\n')
+                        append(part)
+                    }
+                }
+            }.trim()
+        } else {
+            resultObj.toString()
+        }
+        return RemoteMcpToolCallResult(true, text.take(maxTextChars))
     }
 
     private fun postJsonRpc(url: String, token: String, payload: JSONObject): JSONObject? = try {
