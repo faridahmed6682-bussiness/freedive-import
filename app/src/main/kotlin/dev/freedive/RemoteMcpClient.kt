@@ -20,7 +20,7 @@ private const val GITHUB_API_BASE = "https://api.github.com"
 internal const val TAVILY_PROXY_URL = "$FREE_ORIGIN/api/free/mcp/tavily"
 
 internal fun isTavilyProxyUrl(url: String): Boolean =
-    url.trim() == TAVILY_PROXY_URL || url.trim() == mcpProxyUrl("/tavily/mcp")
+    url.trim() == TAVILY_PROXY_URL || url.trim() == mcpProxyUrl("/tavily")
 
 private val ownerRepoRegex = Regex("""^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$""")
 private val branchRegex = Regex("""^[A-Za-z0-9_./-]{1,128}$""")
@@ -36,12 +36,11 @@ internal enum class McpPresetAvailability {
     SETUP_PENDING, LOCAL_ONLY, CUSTOM
 }
 
-// Cloudflare Worker proxy base URL, e.g.
-// "https://freedive-mcp-proxy.<account>.workers.dev". Set after deploying
-// worker/mcp-proxy and adding TAVILY_API_KEY / EXA_API_KEY as Worker
-// secrets. The URL is not a secret; keys never ship in the APK.
-// Blank = proxy not deployed yet, and the app must say so honestly.
-internal const val MCP_PROXY_BASE_URL = ""
+// Cloudflare Worker proxy base URL. The deployed Worker
+// (freedive-mcp-proxy) holds TAVILY_API_KEY / EXA_API_KEY as secrets and
+// serves POST /tavily and POST /exa; the URL is not a secret and keys
+// never ship in the APK. Blank would fall back to the server proxy.
+internal const val MCP_PROXY_BASE_URL = "https://freedive-mcp-proxy.faridahmed6682.workers.dev"
 
 internal fun mcpProxyUrl(route: String): String =
     if (MCP_PROXY_BASE_URL.isBlank()) "" else MCP_PROXY_BASE_URL.trimEnd('/') + route
@@ -84,7 +83,7 @@ internal fun effectiveAvailability(preset: McpConnectorPreset): McpPresetAvailab
 // the already-shipped server proxy. Never direct with an app-side key.
 internal fun presetConnectUrl(preset: McpConnectorPreset): String =
     if (preset == McpConnectorPreset.TAVILY) {
-        mcpProxyUrl("/tavily/mcp").ifBlank { TAVILY_PROXY_URL }
+        mcpProxyUrl("/tavily").ifBlank { TAVILY_PROXY_URL }
     } else {
         preset.defaultUrl
     }

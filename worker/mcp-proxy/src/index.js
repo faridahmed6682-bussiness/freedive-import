@@ -3,8 +3,9 @@
 // Purpose: the Android app must never ship or ask for Tavily/Exa API keys.
 // Keys live only as Worker secrets (TAVILY_API_KEY / EXA_API_KEY) and are
 // injected here, server-side. The app talks to:
-//   POST /tavily/mcp   -> https://mcp.tavily.com/mcp   (Authorization: Bearer)
-//   POST /exa/mcp      -> https://mcp.exa.ai/mcp       (x-api-key)
+//   POST /tavily       -> https://mcp.tavily.com/mcp   (Authorization: Bearer)
+//   POST /exa          -> https://mcp.exa.ai/mcp       (x-api-key)
+// (/tavily/mcp and /exa/mcp are accepted as aliases.)
 //
 // Abuse controls (the proxy URL is public once it ships in the APK, so this
 // is deliberately narrow):
@@ -57,6 +58,11 @@ const ROUTES = {
   },
 };
 
+// The deployed Worker serves /tavily and /exa; keep those as the
+// canonical app routes and accept the /mcp spellings as aliases.
+ROUTES["/tavily"] = ROUTES["/tavily/mcp"];
+ROUTES["/exa"] = ROUTES["/exa/mcp"];
+
 const ALLOWED_METHODS = new Set([
   "initialize",
   "notifications/initialized",
@@ -84,6 +90,9 @@ export default {
 
     const route = ROUTES[url.pathname];
     if (!route) return jsonError(404, "unknown route");
+    // /tavily and /tavily/mcp are the same route: key abuse limits by
+    // the canonical path so aliases cannot double the budget.
+    const canonicalPath = url.pathname.replace(/\/mcp$/, "");
     if (url.search) return jsonError(400, "query params not allowed");
     if (request.method !== "POST") return jsonError(405, "POST only");
 
@@ -92,7 +101,7 @@ export default {
 
     if (env.RATE_LIMITER) {
       const ip = request.headers.get("cf-connecting-ip") || "unknown";
-      const { success } = await env.RATE_LIMITER.limit({ key: `${url.pathname}:${ip}` });
+      const { success } = await env.RATE_LIMITER.limit({ key: `${canonicalPath}:${ip}` });
       if (!success) return jsonError(429, "rate limited");
     }
 
@@ -121,7 +130,7 @@ export default {
       // proxy URL. Only tools/call spends provider credits. If the binding
       // is absent (dashboard paste deploy), the rate limit still applies.
       if (env.BUDGET) {
-        const stub = env.BUDGET.get(env.BUDGET.idFromName(url.pathname));
+        const stub = env.BUDGET.get(env.BUDGET.idFromName(canonicalPath));
         const day = new Date().toISOString().slice(0, 10);
         const res = await stub.fetch(`https://budget/spend?day=${day}&limit=30`);
         if (!res.ok) return jsonError(429, "daily proxy budget reached");

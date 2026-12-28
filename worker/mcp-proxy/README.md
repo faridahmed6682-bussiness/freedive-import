@@ -7,12 +7,12 @@ field**; keys exist only as Cloudflare Worker secrets.
 
 | App calls | Upstream | Secret injected |
 |---|---|---|
-| `POST /tavily/mcp` | `https://mcp.tavily.com/mcp` | `TAVILY_API_KEY` as `Authorization: Bearer` |
-| `POST /exa/mcp` | `https://mcp.exa.ai/mcp` | `EXA_API_KEY` as `x-api-key` |
+| `POST /tavily` | `https://mcp.tavily.com/mcp` | `TAVILY_API_KEY` as `Authorization: Bearer` |
+| `POST /exa` | `https://mcp.exa.ai/mcp` | `EXA_API_KEY` as `x-api-key` |
 | `GET /health` | — | — |
 
 Only read-only search/fetch tools are allowed, result counts are clamped,
-bodies are capped at 64 KB, and requests are rate-limited per IP.
+bodies are capped at 32 KB, and requests are rate-limited per IP.
 
 ## One-time setup (owner, in browser — free plan, no card)
 
@@ -29,10 +29,10 @@ bodies are capped at 64 KB, and requests are rate-limited per IP.
    `app/src/main/kotlin/dev/freedive/RemoteMcpClient.kt`, then rebuild.
    The URL is not a secret; the keys never leave Cloudflare.
 
-Until step 5 is done the app honestly shows Tavily as
-"Proxy setup pending" instead of pretending to connect. Exa keeps working
-keyless directly; once the proxy is live it can be pointed at
-`/exa/mcp` for key-based quota.
+Setup is done: the Worker is deployed and `MCP_PROXY_BASE_URL` points
+at it, so Tavily connects through `/tavily` with no key field. Exa
+still works keyless directly from the app; the `/exa` route is live
+for key-based quota if the app is pointed at it later.
 
 ## Abuse note
 

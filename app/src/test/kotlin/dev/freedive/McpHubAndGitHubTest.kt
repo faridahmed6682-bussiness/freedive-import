@@ -120,7 +120,13 @@ class McpHubAndGitHubTest {
         // (Cloudflare Worker once deployed), Notion signs in via OAuth,
         // skills/fetch run offline, Google signs in via Play Services.
         assertEquals(McpPresetAvailability.READY_NO_KEY, McpConnectorPreset.TAVILY.availability)
-        assertEquals(TAVILY_PROXY_URL, presetConnectUrl(McpConnectorPreset.TAVILY))
+        // Connect goes to the Cloudflare Worker proxy (key = Worker
+        // secret), not Render and never direct with an app-side key.
+        assertEquals(
+            "https://freedive-mcp-proxy.faridahmed6682.workers.dev/tavily",
+            presetConnectUrl(McpConnectorPreset.TAVILY)
+        )
+        assertTrue(isTavilyProxyUrl(presetConnectUrl(McpConnectorPreset.TAVILY)))
         assertEquals(McpPresetAvailability.OAUTH_READY, McpConnectorPreset.NOTION.availability)
         assertEquals(McpPresetAvailability.OFFLINE_READY, McpConnectorPreset.ANDROID_SKILLS.availability)
         assertEquals(McpPresetAvailability.OFFLINE_READY, McpConnectorPreset.OBSCURA.availability)
