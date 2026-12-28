@@ -19,22 +19,29 @@ private val ownerRepoRegex = Regex("""^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,10
 private val branchRegex = Regex("""^[A-Za-z0-9_./-]{1,128}$""")
 private val workflowFileRegex = Regex("""^[A-Za-z0-9_.-]{1,100}\.ya?ml$""")
 
+// How a preset can honestly be connected from the phone. READY presets ship with a
+// working hosted URL and need no key; the others must say so instead of faking a connect.
+internal enum class McpPresetAvailability {
+    READY_NO_KEY, NEEDS_KEY, NEEDS_OAUTH, LOCAL_ONLY, CUSTOM
+}
+
 internal enum class McpConnectorPreset(
     val title: String,
     val descriptionRes: Int,
     val defaultUrl: String = "",
-    val repoHint: String = ""
+    val repoHint: String = "",
+    val availability: McpPresetAvailability = McpPresetAvailability.CUSTOM
 ) {
     GITHUB("GitHub", R.string.mcp_connector_github_desc, "https://api.github.com", "github/github-mcp-server"),
-    CONTEXT7("Context7", R.string.mcp_connector_context7_desc, "https://mcp.context7.com/mcp", "upstash/context7"),
-    ANDROID_SKILLS("Android Skills", R.string.mcp_connector_android_skills_desc, "", "skydoves/android-skills-mcp"),
-    OBSCURA("Obscura Web Search", R.string.mcp_connector_obscura_desc, "", "h4ckf0r0day/obscura"),
-    BRAVE_SEARCH("Brave Search", R.string.mcp_connector_brave_desc, "", ""),
-    TAVILY("Tavily Search", R.string.mcp_connector_tavily_desc, "", ""),
-    EXA("Exa Search", R.string.mcp_connector_exa_desc, "", ""),
-    NOTION("Notion", R.string.mcp_connector_notion_desc, "https://mcp.notion.com/mcp", "makenotion/notion-mcp-server"),
-    GOOGLE_WORKSPACE("Google Workspace", R.string.mcp_connector_workspace_desc, "", "taylorwilsdon/google_workspace_mcp"),
-    SHIZUKU_TERMUX("Shizuku / Termux (Local)", R.string.mcp_connector_shizuku_desc, "http://127.0.0.1:8787/mcp", "shizzgar/shizuku-mcp"),
+    CONTEXT7("Context7", R.string.mcp_connector_context7_desc, "https://mcp.context7.com/mcp", "upstash/context7", McpPresetAvailability.READY_NO_KEY),
+    ANDROID_SKILLS("Android Skills", R.string.mcp_connector_android_skills_desc, "", "skydoves/android-skills-mcp", McpPresetAvailability.LOCAL_ONLY),
+    OBSCURA("Obscura Web Search", R.string.mcp_connector_obscura_desc, "", "h4ckf0r0day/obscura", McpPresetAvailability.LOCAL_ONLY),
+    BRAVE_SEARCH("Brave Search", R.string.mcp_connector_brave_desc, "", "", McpPresetAvailability.NEEDS_KEY),
+    TAVILY("Tavily Search", R.string.mcp_connector_tavily_desc, "https://mcp.tavily.com/mcp", "", McpPresetAvailability.NEEDS_KEY),
+    EXA("Exa Search", R.string.mcp_connector_exa_desc, "https://mcp.exa.ai/mcp", "", McpPresetAvailability.READY_NO_KEY),
+    NOTION("Notion", R.string.mcp_connector_notion_desc, "https://mcp.notion.com/mcp", "makenotion/notion-mcp-server", McpPresetAvailability.NEEDS_OAUTH),
+    GOOGLE_WORKSPACE("Google Workspace", R.string.mcp_connector_workspace_desc, "", "taylorwilsdon/google_workspace_mcp", McpPresetAvailability.NEEDS_OAUTH),
+    SHIZUKU_TERMUX("Shizuku / Termux (Local)", R.string.mcp_connector_shizuku_desc, "http://127.0.0.1:8787/mcp", "shizzgar/shizuku-mcp", McpPresetAvailability.LOCAL_ONLY),
     CUSTOM("Custom MCP", R.string.mcp_connector_custom_desc, "", "")
 }
 
@@ -54,6 +61,9 @@ internal fun isValidMcpEndpoint(rawUrl: String, token: String = ""): Boolean {
     if (!isHttps && !isLoopback) return false
     if (uri.port != -1 && uri.port !in 1..65535) return false
     if (uri.rawFragment != null || uri.userInfo != null) return false
+    // API keys must travel in headers, never in the URL query.
+    val query = uri.rawQuery?.lowercase().orEmpty()
+    if (listOf("apikey", "api_key", "token=", "key=").any { it in query }) return false
     return true
 }
 
@@ -228,15 +238,14 @@ internal fun isSafeReadOnlyRemoteTool(toolName: String): Boolean {
 }
 
 // Lightweight JSON-RPC 2.0 HTTP MCP client (no redirects, bounded reads, zero heavy SDKs).
+// Speaks Streamable HTTP properly: initialize -> notifications/initialized -> tools/list|call,
+// carrying Mcp-Session-Id and MCP-Protocol-Version on every request after initialize.
 internal class RemoteMcpClient(
     private val client: OkHttpClient = defaultMcpHttpClient()
 ) {
-    fun probe(url: String, token: String = ""): RemoteMcpProbeResult {
-        val cleanUrl = url.trim()
-        val cleanToken = token.trim()
-        if (!isValidMcpEndpoint(cleanUrl, cleanToken)) {
-            return RemoteMcpProbeResult(false, error = "invalid_url")
-        }
+    private data class RpcReply(val json: JSONObject?, val sessionId: String?, val httpCode: Int, val protocolVersion: String = MCP_PROTOCOL_VERSION)
+
+    private fun initialize(url: String, token: String): RpcReply {
         val initBody = JSONObject()
             .put("jsonrpc", "2.0")
             .put("id", 1)
@@ -248,21 +257,53 @@ internal class RemoteMcpClient(
                     .put("capabilities", JSONObject())
                     .put("clientInfo", JSONObject().put("name", "freedive-android").put("version", "1.0"))
             )
-        if (postJsonRpc(cleanUrl, cleanToken, initBody) == null) {
-            return RemoteMcpProbeResult(false, error = "unreachable")
+        val raw = postJsonRpc(url, token, initBody, sessionId = null)
+        val negotiated = raw.json?.optJSONObject("result")?.optString("protocolVersion")
+            ?.takeIf { it.isNotBlank() } ?: MCP_PROTOCOL_VERSION
+        val reply = raw.copy(protocolVersion = negotiated)
+        if (reply.json == null || reply.json.has("error") ||
+            reply.json.optJSONObject("result") == null
+        ) return reply.copy(json = null)
+        // Best-effort: stateless servers may answer 202/empty; session servers require it.
+        postJsonRpc(
+            url, token,
+            JSONObject().put("jsonrpc", "2.0").put("method", "notifications/initialized"),
+            sessionId = reply.sessionId,
+            protocolVersion = reply.protocolVersion
+        )
+        return reply
+    }
+
+    fun probe(url: String, token: String = ""): RemoteMcpProbeResult {
+        val cleanUrl = url.trim()
+        val cleanToken = token.trim()
+        if (!isValidMcpEndpoint(cleanUrl, cleanToken)) {
+            return RemoteMcpProbeResult(false, error = "invalid_url")
+        }
+        val init = initialize(cleanUrl, cleanToken)
+        if (init.json == null || init.json.has("error")) {
+            return RemoteMcpProbeResult(false, error = errorFor(init.httpCode))
         }
         val listBody = JSONObject()
             .put("jsonrpc", "2.0")
             .put("id", 2)
             .put("method", "tools/list")
-        val listReply = postJsonRpc(cleanUrl, cleanToken, listBody)
-            ?: return RemoteMcpProbeResult(true, emptyList())
-        val tools = listReply.optJSONObject("result")?.optJSONArray("tools") ?: JSONArray()
+            .put("params", JSONObject())
+        val listReply = postJsonRpc(cleanUrl, cleanToken, listBody, init.sessionId, init.protocolVersion)
+        val listJson = listReply.json
+            ?: return RemoteMcpProbeResult(false, error = errorFor(listReply.httpCode, "tools_list_failed"))
+        if (listJson.has("error")) {
+            return RemoteMcpProbeResult(false, error = "tools_list_failed")
+        }
+        val tools = listJson.optJSONObject("result")?.optJSONArray("tools")
+            ?: return RemoteMcpProbeResult(false, error = "tools_list_failed")
         val names = mutableListOf<String>()
         for (i in 0 until tools.length()) {
             val name = tools.optJSONObject(i)?.optString("name")?.takeIf { it.isNotBlank() }
             if (name != null) names.add(name)
         }
+        // Honest state: a server that lists no tools is not "Connected".
+        if (names.isEmpty()) return RemoteMcpProbeResult(false, error = "no_tools")
         return RemoteMcpProbeResult(true, names)
     }
 
@@ -286,27 +327,34 @@ internal class RemoteMcpClient(
         if (readOnlyOnly && !isSafeReadOnlyRemoteTool(cleanTool)) {
             return RemoteMcpToolCallResult(false, error = "tool_not_read_only")
         }
+        val init = initialize(cleanUrl, cleanToken)
+        if (init.json == null || init.json.has("error")) {
+            return RemoteMcpToolCallResult(false, error = errorFor(init.httpCode))
+        }
         val body = JSONObject()
             .put("jsonrpc", "2.0")
             .put("id", 3)
-            .put(
-                "method",
-                "tools/call"
-            )
+            .put("method", "tools/call")
             .put(
                 "params",
                 JSONObject()
                     .put("name", cleanTool)
                     .put("arguments", arguments)
             )
-        val reply = postJsonRpc(cleanUrl, cleanToken, body)
-            ?: return RemoteMcpToolCallResult(false, error = "unreachable")
+        val rpc = postJsonRpc(cleanUrl, cleanToken, body, init.sessionId, init.protocolVersion)
+        val reply = rpc.json
+            ?: return RemoteMcpToolCallResult(false, error = errorFor(rpc.httpCode))
         if (reply.has("error")) {
             return RemoteMcpToolCallResult(false, error = "remote_error")
         }
         val resultObj = reply.optJSONObject("result")
             ?: return RemoteMcpToolCallResult(false, error = "malformed_reply")
         if (resultObj.optBoolean("isError", false)) {
+            return RemoteMcpToolCallResult(false, error = "tool_error")
+        }
+        // Some servers (Tavily) report auth failures as HTTP 200 with an error field
+        // inside structuredContent / text instead of isError. Treat that as failure.
+        if (resultObj.optJSONObject("structuredContent")?.has("error") == true) {
             return RemoteMcpToolCallResult(false, error = "tool_error")
         }
         val contentArr = resultObj.optJSONArray("content")
@@ -324,35 +372,67 @@ internal class RemoteMcpClient(
         } else {
             resultObj.toString()
         }
+        if (text.startsWith("{") && runCatching { JSONObject(text).has("error") }.getOrDefault(false)) {
+            return RemoteMcpToolCallResult(false, error = "tool_error")
+        }
         return RemoteMcpToolCallResult(true, text.take(maxTextChars))
     }
 
-    private fun postJsonRpc(url: String, token: String, payload: JSONObject): JSONObject? = try {
+    private fun errorFor(httpCode: Int, fallback: String = "unreachable"): String = when (httpCode) {
+        401, 403 -> "unauthorized"
+        429 -> "rate_limited"
+        else -> fallback
+    }
+
+    private fun postJsonRpc(
+        url: String,
+        token: String,
+        payload: JSONObject,
+        sessionId: String?,
+        protocolVersion: String = MCP_PROTOCOL_VERSION
+    ): RpcReply = try {
         val req = Request.Builder()
             .url(url)
             .header("Accept", "application/json, text/event-stream")
-            .apply { if (token.isNotEmpty()) header("Authorization", "Bearer $token") }
+            .header("MCP-Protocol-Version", protocolVersion)
+            .apply {
+                if (sessionId != null) header("Mcp-Session-Id", sessionId)
+                if (token.isNotEmpty()) {
+                    // Exa expects its key in x-api-key, not Authorization.
+                    if (url.contains("mcp.exa.ai")) header("x-api-key", token)
+                    else header("Authorization", "Bearer $token")
+                }
+            }
             .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
         client.newCall(req).execute().use { res ->
-            if (res.code !in 200..299) return@use null
-            val bytes = res.body.byteStream().boundedBytes(MCP_REMOTE_MAX_BYTES) ?: return@use null
+            val sid = res.header("Mcp-Session-Id") ?: sessionId
+            if (res.code !in 200..299) return@use RpcReply(null, sid, res.code)
+            val bytes = res.body.byteStream().boundedBytes(MCP_REMOTE_MAX_BYTES)
+                ?: return@use RpcReply(null, sid, res.code)
             val raw = bytes.decodeToString(throwOnInvalidSequence = true).trim()
-            val jsonText = if (raw.startsWith("{")) raw else extractSseJson(raw) ?: return@use null
-            JSONObject(jsonText)
+            if (raw.isEmpty()) return@use RpcReply(JSONObject(), sid, res.code)
+            val jsonText = if (raw.startsWith("{")) raw
+                else extractSseJson(raw, payload.optInt("id", -1))
+                ?: return@use RpcReply(null, sid, res.code)
+            RpcReply(JSONObject(jsonText), sid, res.code)
         }
     } catch (_: Exception) {
-        null
+        RpcReply(null, sessionId, 0)
     }
 
-    private fun extractSseJson(raw: String): String? {
+    private fun extractSseJson(raw: String, requestId: Int): String? {
+        var fallback: String? = null
         for (line in raw.lineSequence()) {
-            if (line.startsWith("data:")) {
-                val candidate = line.removePrefix("data:").trim()
-                if (candidate.startsWith("{")) return candidate
-            }
+            if (!line.startsWith("data:")) continue
+            val candidate = line.removePrefix("data:").trim()
+            if (!candidate.startsWith("{")) continue
+            val parsed = runCatching { JSONObject(candidate) }.getOrNull() ?: continue
+            // Skip server notifications; the reply carries our request id.
+            if (requestId >= 0 && parsed.optInt("id", -2) == requestId) return candidate
+            if (fallback == null && (parsed.has("result") || parsed.has("error"))) fallback = candidate
         }
-        return null
+        return fallback
     }
 }
 

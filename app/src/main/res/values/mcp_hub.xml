@@ -103,7 +103,7 @@
     <string name="mcp_github_action_working">Updating GitHub…</string>
     <string name="mcp_github_chip_connect">Connect GitHub repo</string>
 
-    <string name="mcp_integrations_note">Optional remote MCP servers stay off until you connect them. Tokens stay in memory only.</string>
+    <string name="mcp_integrations_note">Context7 and Exa are ready to connect with no key. Others say honestly what they need. Tokens stay in memory only.</string>
     <string name="mcp_connector_github_desc">Inspect repos, commits, CI runs, and releases</string>
     <string name="mcp_connector_context7_desc">Fetch current official library documentation</string>
     <string name="mcp_connector_android_skills_desc">On-demand Android &amp; Compose skills (skydoves/android-skills-mcp)</string>
@@ -119,6 +119,18 @@
     <string name="mcp_state_configured">Saved</string>
     <string name="mcp_state_connected">Connected · %1$d tools</string>
     <string name="mcp_state_failed">Connection failed</string>
+    <string name="mcp_state_ready">Ready · tap to connect, no key needed</string>
+    <string name="mcp_state_needs_key">Needs your free API key</string>
+    <string name="mcp_state_needs_oauth">Needs OAuth sign-in (not supported yet)</string>
+    <string name="mcp_state_local_only">Local only · no hosted server</string>
+    <string name="mcp_state_auth_failed">Key rejected · check your API key</string>
+    <string name="mcp_token_label_required">Your free Tavily API key (required)</string>
+    <string name="mcp_connect">Connect</string>
+    <string name="mcp_preset_note_ready">Pre-configured by Freedive. Connecting lets chat send your question to this server. No key needed.</string>
+    <string name="mcp_preset_note_key">The server address is pre-configured. Paste your own free API key to connect.</string>
+    <string name="mcp_preset_note_oauth">This service only allows OAuth sign-in, which Freedive does not support yet. It cannot connect today.</string>
+    <string name="mcp_preset_note_local">This tool has no hosted server; it only runs locally (PC/Termux). It cannot connect from here today.</string>
+    <string name="mcp_preset_note_brave">Brave has no hosted MCP server and its API key needs a payment card, so it cannot connect card-free.</string>
     <string name="mcp_url_label">MCP server URL</string>
     <string name="mcp_url_hint">https://…/mcp</string>
     <string name="mcp_token_label">API key or Bearer token (optional)</string>

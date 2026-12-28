@@ -39,6 +39,10 @@ private val fetchKeywords = Regex(
     """https?://\S+|\b(?:fetch|read page|summarize link|webpage|article|docs?)\b|লিঙ্ক|ওয়েবপেজ|পড়ে দেখাও|网页|链接|文档""",
     RegexOption.IGNORE_CASE
 )
+private val searchKeywords = Regex(
+    """\b(?:search|look up|latest news|current)\b|খুঁজ|সার্চ|খবর|搜索|查找""",
+    RegexOption.IGNORE_CASE
+)
 private val deviceKeywords = Regex(
     """\b(?:battery|charging|wifi|online|network|screen|app|open|launch|installed)\b|ব্যাটারি|চার্জ|অ্যাপ|খোলো|电量|打开|应用""",
     RegexOption.IGNORE_CASE
@@ -62,10 +66,14 @@ internal fun selectOnDemandMcpTools(
         tools.add(OnDemandMcpTool.SEQUENTIAL_THINK)
         tools.add(OnDemandMcpTool.PLAN)
     }
-    if (fetchKeywords.containsMatchIn(clean)) {
-        tools.add(OnDemandMcpTool.FETCH_URL)
-        for (p in listOf(McpConnectorPreset.OBSCURA, McpConnectorPreset.BRAVE_SEARCH, McpConnectorPreset.TAVILY, McpConnectorPreset.EXA)) {
-            if (p in connectedPresets) presets.add(p)
+    if (fetchKeywords.containsMatchIn(clean) || searchKeywords.containsMatchIn(clean)) {
+        if (fetchKeywords.containsMatchIn(clean)) tools.add(OnDemandMcpTool.FETCH_URL)
+        // One search preset is enough: keyless Exa first, then Tavily.
+        for (p in listOf(McpConnectorPreset.EXA, McpConnectorPreset.TAVILY, McpConnectorPreset.BRAVE_SEARCH, McpConnectorPreset.OBSCURA)) {
+            if (p in connectedPresets) {
+                presets.add(p)
+                break
+            }
         }
     }
     if (deviceKeywords.containsMatchIn(clean)) {
@@ -318,6 +326,39 @@ internal fun extractMemorySave(goal: String): Pair<String, String>? {
     return key to note
 }
 
+
+// Known hosted presets: only these read-only tools may run automatically from chat,
+// with the argument shape each server actually requires (not a generic {"query"}).
+internal val presetToolAllowlist: Map<McpConnectorPreset, List<String>> = mapOf(
+    McpConnectorPreset.CONTEXT7 to listOf("resolve-library-id", "query-docs"),
+    McpConnectorPreset.EXA to listOf("web_search_exa", "web_fetch_exa"),
+    McpConnectorPreset.TAVILY to listOf("tavily-search", "tavily-extract", "tavily_search", "tavily_extract")
+)
+
+internal fun selectRemoteTool(preset: McpConnectorPreset, manifestTools: List<String>): String? {
+    val allowed = presetToolAllowlist[preset]
+    if (allowed != null) return allowed.firstOrNull { it in manifestTools }
+    return manifestTools.firstOrNull { isSafeReadOnlyRemoteTool(it) }
+}
+
+internal fun buildRemoteArguments(preset: McpConnectorPreset, toolName: String, goal: String): JSONObject {
+    val query = goal.trim().take(200)
+    return when {
+        preset == McpConnectorPreset.EXA && toolName == "web_search_exa" ->
+            JSONObject().put("query", query).put("objective", query).put("numResults", 5)
+        preset == McpConnectorPreset.TAVILY && toolName.startsWith("tavily") && toolName.contains("search") ->
+            JSONObject().put("query", query).put("max_results", 5).put("search_depth", "basic")
+        preset == McpConnectorPreset.CONTEXT7 && toolName == "resolve-library-id" ->
+            JSONObject().put("query", query).put("libraryName", query)
+        else -> JSONObject().put("query", query)
+    }
+}
+
+private val context7LibraryIdRegex = Regex("""/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?""")
+
+internal fun extractContext7LibraryId(text: String): String? =
+    context7LibraryIdRegex.find(text)?.value
+
 // Runs only the on-demand MCP tools matched to the user's current chat goal.
 // All outputs are returned strictly as untrusted read-only context data.
 internal object McpChatContextRunner {
@@ -446,15 +487,33 @@ internal object McpChatContextRunner {
                         ?.filter { it.isNotEmpty() }
                         ?.toList()
                         .orEmpty()
-                    val selectedTool = cachedTools.firstOrNull { isSafeReadOnlyRemoteTool(it) } ?: continue
-                    val callRes = remoteClient.callTool(
+                    val selectedTool = selectRemoteTool(preset, cachedTools) ?: continue
+                    var callRes = remoteClient.callTool(
                         url = state.url,
                         token = state.token,
                         toolName = selectedTool,
-                        arguments = JSONObject().put("query", goal.take(200)),
+                        arguments = buildRemoteArguments(preset, selectedTool, goal),
                         readOnlyOnly = true,
                         maxTextChars = MAX_CHAT_REMOTE_CHARS
                     )
+                    // Context7 is two-step: resolve-library-id first, then query-docs.
+                    if (preset == McpConnectorPreset.CONTEXT7 && callRes.ok &&
+                        "query-docs" in cachedTools
+                    ) {
+                        extractContext7LibraryId(callRes.text)?.let { libraryId ->
+                            val docs = remoteClient.callTool(
+                                url = state.url,
+                                token = state.token,
+                                toolName = "query-docs",
+                                arguments = JSONObject()
+                                    .put("libraryId", libraryId)
+                                    .put("query", goal.trim().take(200)),
+                                readOnlyOnly = true,
+                                maxTextChars = MAX_CHAT_REMOTE_CHARS
+                            )
+                            if (docs.ok && docs.text.isNotBlank()) callRes = docs
+                        }
+                    }
                     called++
                     if (callRes.ok && callRes.text.isNotBlank()) {
                         remoteResults.put(

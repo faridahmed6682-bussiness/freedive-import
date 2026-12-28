@@ -401,7 +401,13 @@ class McpHubActivity : PipSettingsPage() {
             val statusText = when {
                 isGithub && McpSessionStore.github.connected -> "@${McpSessionStore.github.username}"
                 isGithub -> getString(R.string.mcp_state_off)
-                state == null -> getString(R.string.mcp_state_off)
+                state == null -> when (preset.availability) {
+                    McpPresetAvailability.READY_NO_KEY -> getString(R.string.mcp_state_ready)
+                    McpPresetAvailability.NEEDS_KEY -> getString(R.string.mcp_state_needs_key)
+                    McpPresetAvailability.NEEDS_OAUTH -> getString(R.string.mcp_state_needs_oauth)
+                    McpPresetAvailability.LOCAL_ONLY -> getString(R.string.mcp_state_local_only)
+                    McpPresetAvailability.CUSTOM -> getString(R.string.mcp_state_off)
+                }
                 state.connected -> getString(R.string.mcp_state_connected, state.toolCount)
                 state.lastError -> getString(R.string.mcp_state_failed)
                 else -> getString(R.string.mcp_state_configured)
@@ -1201,6 +1207,15 @@ class McpHubActivity : PipSettingsPage() {
 
     private fun openConnectorDialog(preset: McpConnectorPreset) = with(ui) {
         val existing = McpSessionStore.connector(preset)
+        // Pre-configured presets need no URL field. Only Tavily (own free key) and
+        // Custom (by definition) show an input; the rest connect or explain honestly.
+        val showUrl = preset.availability == McpPresetAvailability.CUSTOM
+        val showToken = preset.availability == McpPresetAvailability.CUSTOM ||
+            preset == McpConnectorPreset.TAVILY
+        val canConnect = showUrl || preset == McpConnectorPreset.SHIZUKU_TERMUX ||
+            (preset.defaultUrl.isNotBlank() &&
+                preset.availability != McpPresetAvailability.NEEDS_OAUTH &&
+                preset.availability != McpPresetAvailability.LOCAL_ONLY)
         val urlInput = field(R.string.mcp_url_hint, View.generateViewId()).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             setText(existing?.url ?: preset.defaultUrl)
@@ -1212,21 +1227,41 @@ class McpHubActivity : PipSettingsPage() {
             typeface = font
             setText(existing?.token.orEmpty())
         }
+        val noteRes = when {
+            preset == McpConnectorPreset.BRAVE_SEARCH -> R.string.mcp_preset_note_brave
+            preset.availability == McpPresetAvailability.READY_NO_KEY -> R.string.mcp_preset_note_ready
+            preset.availability == McpPresetAvailability.NEEDS_KEY -> R.string.mcp_preset_note_key
+            preset.availability == McpPresetAvailability.NEEDS_OAUTH -> R.string.mcp_preset_note_oauth
+            preset.availability == McpPresetAvailability.LOCAL_ONLY -> R.string.mcp_preset_note_local
+            else -> null
+        }
         val box = column().apply {
             setPadding(dp(20), dp(8), dp(20), 0)
-            line(label(R.string.mcp_url_label, 13), 0)
-            line(urlInput, 4)
-            line(label(R.string.mcp_token_label, 13), 8)
-            line(tokenInput, 4)
+            if (noteRes != null) line(label(noteRes, 13), 0)
+            if (showUrl) {
+                line(label(R.string.mcp_url_label, 13), 8)
+                line(urlInput, 4)
+            }
+            if (showToken) {
+                line(label(if (preset == McpConnectorPreset.TAVILY) R.string.mcp_token_label_required else R.string.mcp_token_label, 13), 8)
+                line(tokenInput, 4)
+            }
         }
         val builder = AlertDialog.Builder(this@McpHubActivity)
             .setTitle(preset.title)
             .setView(box)
             .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(R.string.mcp_test_connection) { _, _ ->
-                val url = urlInput.text.toString().trim()
-                val token = tokenInput.text.toString().trim()
+        if (canConnect) {
+            builder.setPositiveButton(
+                if (showUrl) R.string.mcp_test_connection else R.string.mcp_connect
+            ) { _, _ ->
+                val url = if (showUrl) urlInput.text.toString().trim() else preset.defaultUrl
+                val token = if (showToken) tokenInput.text.toString().trim() else ""
                 tokenInput.text.clear()
+                if (preset == McpConnectorPreset.TAVILY && token.isEmpty()) {
+                    Toast.makeText(this@McpHubActivity, R.string.mcp_state_needs_key, Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
                 if (!isValidMcpEndpoint(url, token)) {
                     Toast.makeText(this@McpHubActivity, R.string.mcp_bad_url, Toast.LENGTH_LONG).show()
                     return@setPositiveButton
@@ -1239,6 +1274,11 @@ class McpHubActivity : PipSettingsPage() {
                         if (result.ok && result.toolNames.isNotEmpty()) {
                             McpSessionStore.ensureCache(McpOnDemandCache.get(this@McpHubActivity))
                                 .put("manifest", preset.name, result.toolNames.joinToString("\n"))
+                        }
+                        if (result.error == "unauthorized") {
+                            Toast.makeText(
+                                this@McpHubActivity, R.string.mcp_state_auth_failed, Toast.LENGTH_LONG
+                            ).show()
                         }
                         McpSessionStore.putConnector(
                             McpConnectorState(
@@ -1254,6 +1294,7 @@ class McpHubActivity : PipSettingsPage() {
                     }
                 }
             }
+        }
         if (existing != null) {
             builder.setNeutralButton(R.string.mcp_remove) { _, _ ->
                 McpSessionStore.removeConnector(preset)

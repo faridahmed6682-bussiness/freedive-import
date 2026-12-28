@@ -50,18 +50,22 @@ class McpHubAndGitHubTest {
         val http = OkHttpClient.Builder().addInterceptor { chain ->
             val req = chain.request()
             assertEquals("Bearer tok-123", req.header("Authorization"))
-            val body = if (seenMethods.isEmpty()) {
-                seenMethods.add("initialize")
-                """{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"$MCP_PROTOCOL_VERSION"}}"""
-            } else {
-                seenMethods.add("tools/list")
-                "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"search\"},{\"name\":\"fetch\"}]}}\n\n"
+            assertEquals(MCP_PROTOCOL_VERSION, req.header("MCP-Protocol-Version"))
+            val requestBody = okio.Buffer().also { req.body?.writeTo(it) }.readUtf8()
+            val method = org.json.JSONObject(requestBody).optString("method")
+            seenMethods.add(method)
+            if (method != "initialize") assertEquals("sess-1", req.header("Mcp-Session-Id"))
+            val (code, body) = when (method) {
+                "initialize" -> 200 to """{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"$MCP_PROTOCOL_VERSION"}}"""
+                "notifications/initialized" -> 202 to ""
+                else -> 200 to "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}\n\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"search\"},{\"name\":\"fetch\"}]}}\n\n"
             }
             Response.Builder()
                 .request(req)
                 .protocol(Protocol.HTTP_1_1)
-                .code(200)
+                .code(code)
                 .message("OK")
+                .header("Mcp-Session-Id", "sess-1")
                 .body(body.toResponseBody("application/json".toMediaType()))
                 .build()
         }.build()
@@ -69,11 +73,48 @@ class McpHubAndGitHubTest {
         val result = RemoteMcpClient(http).probe("https://mcp.example.com/mcp", "tok-123")
         assertTrue(result.ok)
         assertEquals(listOf("search", "fetch"), result.toolNames)
-        assertEquals(listOf("initialize", "tools/list"), seenMethods)
+        assertEquals(listOf("initialize", "notifications/initialized", "tools/list"), seenMethods)
 
         val invalid = RemoteMcpClient(http).probe("http://insecure.example.com/mcp", "")
         assertFalse(invalid.ok)
         assertEquals("invalid_url", invalid.error)
+    }
+
+    @Test fun probeNeverReportsConnectedWithoutTools() {
+        fun httpFor(listCode: Int, listBody: String) = OkHttpClient.Builder().addInterceptor { chain ->
+            val req = chain.request()
+            val requestBody = okio.Buffer().also { req.body?.writeTo(it) }.readUtf8()
+            val method = org.json.JSONObject(requestBody).optString("method")
+            val (code, body) = when (method) {
+                "initialize" -> 200 to """{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"$MCP_PROTOCOL_VERSION"}}"""
+                "notifications/initialized" -> 202 to ""
+                else -> listCode to listBody
+            }
+            Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(code).message("OK")
+                .body(body.toResponseBody("application/json".toMediaType())).build()
+        }.build()
+
+        val empty = RemoteMcpClient(httpFor(200, """{"jsonrpc":"2.0","id":2,"result":{"tools":[]}}"""))
+            .probe("https://mcp.example.com/mcp", "")
+        assertFalse(empty.ok)
+        assertEquals("no_tools", empty.error)
+
+        val failed = RemoteMcpClient(httpFor(500, "{}")).probe("https://mcp.example.com/mcp", "")
+        assertFalse(failed.ok)
+
+        val unauthorized = RemoteMcpClient(httpFor(401, "")).probe("https://mcp.tavily.com/mcp", "")
+        assertFalse(unauthorized.ok)
+    }
+
+    @Test fun presetsArePreconfiguredHonestly() {
+        assertEquals("https://mcp.context7.com/mcp", McpConnectorPreset.CONTEXT7.defaultUrl)
+        assertEquals("https://mcp.exa.ai/mcp", McpConnectorPreset.EXA.defaultUrl)
+        assertEquals("https://mcp.tavily.com/mcp", McpConnectorPreset.TAVILY.defaultUrl)
+        assertEquals(McpPresetAvailability.READY_NO_KEY, McpConnectorPreset.CONTEXT7.availability)
+        assertEquals(McpPresetAvailability.READY_NO_KEY, McpConnectorPreset.EXA.availability)
+        assertEquals(McpPresetAvailability.NEEDS_KEY, McpConnectorPreset.TAVILY.availability)
+        assertEquals(McpPresetAvailability.NEEDS_OAUTH, McpConnectorPreset.NOTION.availability)
+        assertFalse(isValidMcpEndpoint("https://mcp.tavily.com/mcp?tavilyApiKey=secret", ""))
     }
 
     @Test fun gitHubSyncClientVerifiesFetchesStatusAndDispatchesWorkflow() {
