@@ -175,17 +175,17 @@ internal fun phonePlan(
     if (candidate == null || candidate.functionCalls.isNotEmpty()) {
         return PlannerResult(error = PlannerError.INVALID_REPLY)
     }
-    return phoneReply(candidate.text, goal, labels, turn != null, candidate.finishReason, turn?.chatOnly == true)
+    return phoneReply(candidate.text, goal, labels, turn != null, candidate.finishReason)
 }
 
 internal fun phoneReply(
     text: String, goal: String, labels: List<String>, agent: Boolean = false,
-    finishReason: Int? = Candidate.FinishReason.STOP, chatOnly: Boolean = false
+    finishReason: Int? = Candidate.FinishReason.STOP
 ): PlannerResult {
     if (finishReason == Candidate.FinishReason.MAX_TOKENS) return PlannerResult(error = PlannerError.OUTPUT_LIMIT)
     if (finishReason != Candidate.FinishReason.STOP) return PlannerResult(error = PlannerError.INVALID_REPLY)
     return try {
-        if (agent) parseAgentReply(text, chatOnly = chatOnly)
+        if (agent) parseAgentReply(text)
         else PlannerResult(parseSteps(text, goal, labels)).checkedFor(goal, labels)
     } catch (_: Exception) {
         PlannerResult(error = PlannerError.INVALID_REPLY)

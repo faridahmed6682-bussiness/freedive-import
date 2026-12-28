@@ -5,7 +5,7 @@ import java.io.InputStream
 
 // Consume one assistant choice. Reasoning, metadata and usage never enter the action.
 internal fun agentStream(
-    stream: InputStream, account: Boolean, delta: ((String) -> Unit)? = null, chatOnly: Boolean = false
+    stream: InputStream, account: Boolean, delta: ((String) -> Unit)? = null
 ): PlannerResult = try {
     val text = StringBuilder()
     var finished = false
@@ -48,7 +48,7 @@ internal fun agentStream(
         }
     }
     require(finished)
-    parseAgentReply(text.toString(), usage, chatOnly)
+    parseAgentReply(text.toString(), usage)
 } catch (failure: ProviderFailure) {
     PlannerResult(error = failure.reason)
 } catch (_: Exception) {

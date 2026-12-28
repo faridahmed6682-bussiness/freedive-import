@@ -39,21 +39,6 @@ internal sealed interface AgentAction {
     data object Inspect : AgentAction
     data class Group(val id: Int) : AgentAction
     data class Blocked(val reason: BlockReason? = null) : AgentAction
-    // Parsed strictly in Text Chat (chatOnly = true) and always gated by explicit user approval.
-    data class GitHubWrite(
-        val repo: String,
-        val path: String,
-        val message: String,
-        val content: String? = null,
-        val delete: Boolean = false
-    ) : AgentAction
-    // Parsed strictly in Text Chat (chatOnly = true) and always gated by
-    // explicit user approval of the exact recipient/subject/body.
-    data class EmailSend(
-        val to: String,
-        val subject: String,
-        val body: String
-    ) : AgentAction
 }
 
 // Model reports are hints. Only Android can establish a recovery condition.
@@ -95,58 +80,13 @@ private fun JsonReader.agentText(limit: Int): String {
     return nextString().also { require(it == it.trim() && it.isVisibleValue(limit)) }
 }
 
-internal fun parseAgentAction(content: String, chatOnly: Boolean = false): AgentAction =
-    requireNotNull(parseAgentReply(content, chatOnly = chatOnly).action)
+internal fun parseAgentAction(content: String): AgentAction = requireNotNull(parseAgentReply(content).action)
 
-internal fun parseAgentReply(
-    content: String, usage: PlannerUsage? = null, chatOnly: Boolean = false
-): PlannerResult {
+internal fun parseAgentReply(content: String, usage: PlannerUsage? = null): PlannerResult {
     require(content.length in 2..AGENT_REPLY_LIMIT)
     if ("\"tool\"" in content) {
         val objectValue = checkedObject(content)
         if (objectValue.has("tool")) return PlannerResult(usage = usage, pip = parsePipProposal(objectValue))
-    }
-    if (chatOnly && ("\"githubPush\"" in content || "\"githubDelete\"" in content)) {
-        val obj = checkedObject(content)
-        val hasPush = obj.has("githubPush")
-        val hasDelete = obj.has("githubDelete")
-        if (hasPush || hasDelete) {
-            require(obj.length() == 1 && (hasPush xor hasDelete))
-            val spec = obj.getJSONObject(if (hasPush) "githubPush" else "githubDelete")
-            val repo = spec.getString("repo").trim()
-            val path = spec.getString("path").trim()
-            val message = spec.getString("message").trim()
-            require(isValidGitHubRepo(repo) && isValidGitHubFilePath(path))
-            require(message.isNotBlank() && message.length <= 160 && message.replace('\n', ' ').isVisibleValue(160))
-            val action = if (hasPush) {
-                require(spec.length() == 4 && spec.has("content"))
-                val fileContent = spec.getString("content")
-                require(fileContent.toByteArray(Charsets.UTF_8).size <= MAX_GITHUB_PUSH_BYTES)
-                AgentAction.GitHubWrite(repo, path, message, content = fileContent, delete = false)
-            } else {
-                require(spec.length() == 3)
-                AgentAction.GitHubWrite(repo, path, message, content = null, delete = true)
-            }
-            return PlannerResult(usage = usage, action = action)
-        }
-    }
-    if (chatOnly && "\"gmailSend\"" in content) {
-        val obj = checkedObject(content)
-        if (obj.has("gmailSend")) {
-            require(obj.length() == 1)
-            val spec = obj.getJSONObject("gmailSend")
-            require(spec.length() == 3 && spec.has("to") && spec.has("subject") && spec.has("body"))
-            val to = spec.getString("to").trim()
-            val subject = spec.getString("subject").trim()
-            val body = spec.getString("body").trim()
-            require(isValidEmailRecipient(to))
-            require(validDraftPart(subject, subject = true))
-            require(validDraftPart(body, subject = false))
-            return PlannerResult(
-                usage = usage,
-                action = AgentAction.EmailSend(to, subject, body)
-            )
-        }
     }
     return strictReader(content).use { reader ->
         reader.beginObject()
@@ -154,16 +94,16 @@ internal fun parseAgentReply(
         val result = when (first) {
             "objective", "requirements", "action" -> reader.proposal(first, usage) {
                 reader.beginObject()
-                readAction(reader, reader.nextName(), chatOnly)
+                readAction(reader, reader.nextName())
             }
-            else -> PlannerResult(usage = usage, action = readAction(reader, first, chatOnly))
+            else -> PlannerResult(usage = usage, action = readAction(reader, first))
         }
         require(reader.peek() == JsonToken.END_DOCUMENT)
         result
     }
 }
 
-private fun readAction(reader: JsonReader, first: String, chatOnly: Boolean): AgentAction {
+private fun readAction(reader: JsonReader, first: String): AgentAction {
     var primary: String? = null
     var value: String? = null
     var extra: String? = null
@@ -192,9 +132,7 @@ private fun readAction(reader: JsonReader, first: String, chatOnly: Boolean): Ag
                     "draw", "addInk" -> drawing = requireNotNull(InkDrawing.read(reader))
                     "answer" -> {
                         require(reader.peek() == JsonToken.STRING)
-                        value = reader.nextString().also {
-                            require(if (chatOnly) validChatReplyText(it) else validAnswerText(it))
-                        }
+                        value = reader.nextString().also { require(validAnswerText(it)) }
                     }
                     "subject" -> {
                         require(reader.peek() == JsonToken.STRING)

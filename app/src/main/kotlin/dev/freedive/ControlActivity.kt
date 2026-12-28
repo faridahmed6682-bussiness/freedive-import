@@ -2,7 +2,6 @@ package dev.freedive
 
 import android.Manifest
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -20,12 +19,8 @@ import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
-import com.google.android.gms.auth.api.identity.AuthorizationRequest
-import com.google.android.gms.auth.api.identity.Identity
-import com.google.android.gms.common.api.Scope
 import androidx.core.view.doOnPreDraw
 import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
@@ -43,13 +38,9 @@ class ControlActivity : Activity() {
     private val worker = Executors.newSingleThreadExecutor()
     private var pending: (() -> Unit)? = null
     private var pendingLaunch: (() -> Unit)? = null
-    private var githubApprovalDialog: AlertDialog? = null
-    private var gmailApprovalDialog: AlertDialog? = null
-    private val gmailSendClient = GmailSendClient()
     private var listenWhenFocused = false
     private lateinit var home: ChatHome
     private val chatSettings by lazy { getSharedPreferences("freedive.chat", MODE_PRIVATE) }
-    private val githubClient = GitHubSyncClient()
     private val voice by lazy { LocalVoice(this) }
     private var dark = false
     private val mode get() = when {
@@ -78,7 +69,7 @@ class ControlActivity : Activity() {
         dark = pipDark
         preparePipWindow()
         ChatTasks.connect(this)
-        home = ChatHome(this, ::changeMode, ::openChat, ::stopTask, ::openChatRepoDialog)
+        home = ChatHome(this, ::changeMode, ::openChat, ::stopTask)
         with(ControlViews(this)) {
             toggle = button(R.string.pip_setup, R.id.control_toggle, surface).apply {
                 minHeight = dp(48)
@@ -369,12 +360,6 @@ class ControlActivity : Activity() {
 
     private companion object {
         const val MICROPHONE = 1
-        const val GMAIL_SEND_AUTH_REQUEST_CODE = 4108
-        const val MAX_GMAIL_SENDS_PER_SESSION = 5
-        // Process-level so activity recreation during the Play Services
-        // consent resolution cannot silently drop an approved send.
-        var pendingGmailSend: Triple<String, AgentAction.EmailSend, String>? = null
-        var gmailSendCount = 0
     }
 
     override fun onStart() {
@@ -415,23 +400,12 @@ class ControlActivity : Activity() {
     }
 
     override fun onDestroy() {
-        githubApprovalDialog?.dismiss()
-        githubApprovalDialog = null
-        gmailApprovalDialog?.dismiss()
-        gmailApprovalDialog = null
         if (::home.isInitialized) home.dispose()
         worker.shutdownNow()
         super.onDestroy()
     }
 
     private fun cancel(reason: Int?) {
-        githubApprovalDialog?.dismiss()
-        githubApprovalDialog = null
-        gmailApprovalDialog?.dismiss()
-        gmailApprovalDialog = null
-        // pendingGmailSend survives pause/recreation: the consent sheet
-        // itself pauses this activity, and the approved send must not
-        // be silently dropped. It is cleared on result/failure.
         if (voice.isListening) voice.cancel()
         if (pending != null || pendingLaunch != null) home.render()
         pending?.invoke()
@@ -466,62 +440,27 @@ class ControlActivity : Activity() {
         if (!standaloneMessage(text)) return cancel(R.string.model_refused)
         if (mode != ChatMode.TEXT && text.asksAboutScreen()) return cancel(R.string.agent_ask_over_app)
         val chat = mode == ChatMode.TEXT
-        val boundRepo = if (chat) ChatTasks.currentRepo() else null
-        val baseTurn = AgentTurn(
-            text, null, emptyList(), emptyList(),
-            standalone = true,
-            chatOnly = chat,
-            previous = if (chat) ChatTasks.chatContext() else null,
-            boundRepo = boundRepo
-        )
+        val turn = AgentTurn(text, null, emptyList(), emptyList(), standalone = true, chatOnly = chat,
+            previous = if (chat) ChatTasks.chatContext() else null)
         val stopRequest: () -> Unit
-        val request: (AgentTurn) -> PlannerResult
+        val request: () -> PlannerResult
         if (session.config.isRealtime) {
             if (!session.config.isValid) return cancel(R.string.model_invalid)
             val channel = session.connectRealtime()
             stopRequest = channel::close
-            request = { activeTurn -> channel.use { it.next(activeTurn) } }
+            request = { channel.use { it.next(turn) } }
         } else {
             val client = session.newRequest()
             stopRequest = client::cancel
-            request = { activeTurn -> client.next(activeTurn) }
+            request = { client.next(turn) }
         }
-        val appCtx = applicationContext
-        val remoteMcp = if (chat) RemoteMcpClient(
-            pairingHeader = {
-                runCatching { ensureFreePairing(appCtx).headerValue() }.getOrNull()
-            }
-        ) else null
         pending = stopRequest
         home.render(text)
         updateActions()
         status.text = getString(R.string.model_pending, session.config.model)
         worker.execute {
-            if (ModelSession.current !== session || stopRequest !== pending) {
-                stopRequest()
-                return@execute
-            }
-            val turn = if (chat) {
-                val mcpCache = McpSessionStore.ensureCache(McpOnDemandCache.get(appCtx))
-                val mcpCtx = McpChatContextRunner.collectForChat(
-                    goal = text,
-                    backend = AndroidMobileMcpBackend(appCtx),
-                    skillLookup = { goalText ->
-                        if (BundledSkills.enabled(appCtx)) BundledSkills.search(appCtx, goalText, limit = 3)
-                        else emptyList()
-                    },
-                    remoteClient = remoteMcp,
-                    cache = mcpCache,
-                    boundRepo = boundRepo,
-                    githubClient = if (boundRepo != null) githubClient else null
-                )
-                if (ModelSession.current !== session || stopRequest !== pending) {
-                    stopRequest()
-                    return@execute
-                }
-                baseTurn.copy(mcpContext = mcpCtx)
-            } else baseTurn
-            val result = request(turn)
+            if (ModelSession.current !== session) stopRequest()
+            val result = request()
             runOnUiThread {
                 if (stopRequest !== pending) return@runOnUiThread
                 pending = null
@@ -530,320 +469,17 @@ class ControlActivity : Activity() {
                 }
                 if (mode == ChatMode.TEXT && chat && result.problem() == null) {
                     val reply = result.action
-                    when {
-                        reply is AgentAction.Answer && isValidChatAnswer(reply) -> {
-                            goal.text.clear()
-                            if (!ChatTasks.chat(text, reply.text)) status.text = reply.text
-                        }
-                        reply is AgentAction.GitHubWrite -> {
-                            val currentBinding = ChatTasks.currentRepo()
-                            val rejectReason = validateGitHubProposalForChat(reply, currentBinding)
-                            if (rejectReason != null || !McpSessionStore.github.connected || currentBinding == null) {
-                                updateActions()
-                                status.text = getString(R.string.mcp_github_action_refused, rejectReason ?: "github_disconnected")
-                            } else {
-                                updateActions()
-                                confirmGitHubWrite(text, reply, currentBinding, ChatTasks.currentId)
-                            }
-                        }
-                        reply is AgentAction.EmailSend -> {
-                            val google = McpSessionStore.connector(McpConnectorPreset.GOOGLE_WORKSPACE)
-                            val rejectReason = validateGmailSendProposal(reply, text)
-                            if (rejectReason != null || google?.connected != true || google.token.isBlank()) {
-                                updateActions()
-                                status.text = getString(
-                                    R.string.mcp_gmail_action_refused,
-                                    rejectReason ?: "google_not_connected"
-                                )
-                            } else {
-                                updateActions()
-                                confirmGmailSend(text, reply, ChatTasks.currentId)
-                            }
-                        }
-                        else -> {
-                            updateActions()
-                            status.setText(R.string.chat_hint_action)
-                        }
+                    if (reply is AgentAction.Answer && isValidAnswer(reply, null)) {
+                        goal.text.clear()
+                        if (!ChatTasks.chat(text, reply.text)) status.text = reply.text
+                    } else {
+                        updateActions()
+                        status.setText(R.string.chat_hint_action)
                     }
                 } else if (chat == (mode == ChatMode.TEXT)) {
                     showReply(text, session, result)
                 } else cancel(R.string.model_cancelled)
             }
-        }
-    }
-
-    private fun openChatRepoDialog() {
-        val gh = McpSessionStore.github
-        val bound = ChatTasks.currentRepo()
-        val options = mutableListOf<String>()
-        val actions = mutableListOf<() -> Unit>()
-        if (gh.connected && gh.accessibleRepos.isNotEmpty()) {
-            for (repo in gh.accessibleRepos.take(25)) {
-                val mark = if (bound?.allowsRepo(repo) == true) "● " else ""
-                options.add("$mark$repo")
-                actions.add {
-                    val branch = if (repo.equals(gh.ownerRepo, true) && isValidGitHubBranch(gh.branch)) gh.branch else "main"
-                    ChatTasks.bindRepo(ChatRepoBinding(repo, branch))
-                    refresh()
-                }
-            }
-        } else if (isValidGitHubRepo(gh.ownerRepo)) {
-            options.add(gh.ownerRepo)
-            actions.add {
-                ChatTasks.bindRepo(ChatRepoBinding(gh.ownerRepo, gh.branch))
-                refresh()
-            }
-        }
-        if (bound != null) {
-            options.add(getString(R.string.mcp_github_chat_unbind))
-            actions.add {
-                ChatTasks.unbindRepo()
-                refresh()
-            }
-        }
-        options.add(getString(R.string.mcp_github_chat_open_hub))
-        actions.add { startActivity(Intent(this, McpHubActivity::class.java)) }
-        AlertDialog.Builder(this)
-            .setTitle(R.string.mcp_github_repo_label)
-            .setItems(options.toTypedArray()) { _, idx -> actions[idx]() }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
-    }
-
-    private fun confirmGitHubWrite(
-        question: String,
-        proposal: AgentAction.GitHubWrite,
-        binding: ChatRepoBinding,
-        capturedChatId: String
-    ) {
-        val titleRes = if (proposal.delete) R.string.mcp_github_delete_title else R.string.mcp_github_push_title
-        val positiveRes = if (proposal.delete) R.string.mcp_github_approve_delete else R.string.mcp_github_approve_push
-        val message = if (proposal.delete) {
-            getString(R.string.mcp_github_delete_confirm, binding.ownerRepo, binding.branch, proposal.path, proposal.message)
-        } else {
-            val preview = proposal.content.orEmpty().take(500).let {
-                if ((proposal.content?.length ?: 0) > 500) "$it…" else it
-            }
-            getString(R.string.mcp_github_push_confirm, binding.ownerRepo, binding.branch, proposal.path, proposal.message, preview)
-        }
-        githubApprovalDialog?.dismiss()
-        val dialog = AlertDialog.Builder(this)
-            .setTitle(titleRes)
-            .setMessage(message)
-            .setNegativeButton(android.R.string.cancel) { _, _ ->
-                status.setText(R.string.model_cancelled)
-            }
-            .setPositiveButton(positiveRes) { _, _ ->
-                val gh = McpSessionStore.github
-                val currentBinding = ChatTasks.currentRepo()
-                if (!gh.connected || ChatTasks.currentId != capturedChatId || currentBinding != binding) {
-                    status.text = getString(R.string.mcp_github_action_refused, "scope_changed")
-                    return@setPositiveButton
-                }
-                val reject = validateGitHubProposalForChat(proposal, currentBinding)
-                if (reject != null) {
-                    status.text = getString(R.string.mcp_github_action_refused, reject)
-                    return@setPositiveButton
-                }
-                val token = gh.token
-                goal.text.clear()
-                status.setText(R.string.mcp_github_action_working)
-                worker.execute {
-                    val outcome = if (proposal.delete) {
-                        githubClient.deleteFile(token, binding.ownerRepo, binding.branch, proposal.path, proposal.message)
-                    } else {
-                        githubClient.pushFile(
-                            token, binding.ownerRepo, binding.branch, proposal.path,
-                            proposal.content.orEmpty(), proposal.message
-                        )
-                    }
-                    runOnUiThread {
-                        if (isFinishing || isDestroyed) return@runOnUiThread
-                        val textReply = when (outcome) {
-                            is GitHubWriteResult.Ok -> {
-                                val shaPart = if (outcome.commitSha.isNotBlank()) " · ${outcome.commitSha}" else ""
-                                McpSessionStore.approvalQueue.recordActivity(
-                                    if (outcome.deleted) "github_delete" else "github_push",
-                                    "${binding.ownerRepo}:${outcome.path}$shaPart"
-                                )
-                                getString(
-                                    if (outcome.deleted) R.string.mcp_github_delete_done else R.string.mcp_github_push_done,
-                                    outcome.path, binding.ownerRepo, binding.branch, shaPart
-                                )
-                            }
-                            is GitHubWriteResult.Error -> {
-                                McpSessionStore.approvalQueue.recordActivity(
-                                    if (proposal.delete) "github_delete_err" else "github_push_err",
-                                    "${binding.ownerRepo}:${outcome.reason}"
-                                )
-                                getString(R.string.mcp_github_action_failed, outcome.reason)
-                            }
-                        }
-                        status.text = ""
-                        if (ChatTasks.currentId == capturedChatId) {
-                            if (!ChatTasks.chat(question, textReply)) status.text = textReply
-                        } else {
-                            Toast.makeText(this@ControlActivity, textReply, Toast.LENGTH_LONG).show()
-                        }
-                    }
-                }
-            }
-            .create()
-        dialog.setOnDismissListener { if (githubApprovalDialog === dialog) githubApprovalDialog = null }
-        githubApprovalDialog = dialog
-        dialog.show()
-    }
-
-    // Email is sent ONLY from this dialog's positive button, after the user
-    // sees the exact recipient, subject and full body. Cancel sends nothing.
-    private fun confirmGmailSend(
-        question: String,
-        proposal: AgentAction.EmailSend,
-        capturedChatId: String
-    ) {
-        val message = getString(
-            R.string.mcp_gmail_send_confirm,
-            proposal.to, proposal.subject, proposal.body
-        )
-        gmailApprovalDialog?.dismiss()
-        val dialog = AlertDialog.Builder(this)
-            .setTitle(R.string.mcp_gmail_send_title)
-            .setMessage(message)
-            .setNegativeButton(android.R.string.cancel) { _, _ ->
-                status.setText(R.string.model_cancelled)
-            }
-            .setPositiveButton(R.string.mcp_gmail_approve_send) { _, _ ->
-                val google = McpSessionStore.connector(McpConnectorPreset.GOOGLE_WORKSPACE)
-                if (google?.connected != true || ChatTasks.currentId != capturedChatId) {
-                    status.text = getString(R.string.mcp_gmail_action_refused, "scope_changed")
-                    return@setPositiveButton
-                }
-                if (gmailSendCount >= MAX_GMAIL_SENDS_PER_SESSION) {
-                    status.text = getString(R.string.mcp_gmail_action_refused, "session_limit")
-                    return@setPositiveButton
-                }
-                val reject = validateGmailSendProposal(proposal, question)
-                if (reject != null) {
-                    status.text = getString(R.string.mcp_gmail_action_refused, reject)
-                    return@setPositiveButton
-                }
-                goal.text.clear()
-                status.setText(R.string.mcp_gmail_action_working)
-                authorizeGmailSend(question, proposal, capturedChatId)
-            }
-            .create()
-        dialog.setOnDismissListener { if (gmailApprovalDialog === dialog) gmailApprovalDialog = null }
-        gmailApprovalDialog = dialog
-        dialog.show()
-    }
-
-    // Just-in-time gmail.send authorization: requested only after approval,
-    // used once, never stored. The Hub search token stays read-only.
-    private fun authorizeGmailSend(
-        question: String,
-        proposal: AgentAction.EmailSend,
-        capturedChatId: String
-    ) {
-        pendingGmailSend = Triple(question, proposal, capturedChatId)
-        val request = AuthorizationRequest.builder()
-            .setRequestedScopes(listOf(Scope(GOOGLE_SEND_SCOPE)))
-            .build()
-        Identity.getAuthorizationClient(this)
-            .authorize(request)
-            .addOnSuccessListener { result ->
-                if (isFinishing || isDestroyed) {
-                    pendingGmailSend = null
-                    return@addOnSuccessListener
-                }
-                val pendingIntent = result.pendingIntent
-                if (result.hasResolution() && pendingIntent != null) {
-                    try {
-                        startIntentSenderForResult(
-                            pendingIntent.intentSender, GMAIL_SEND_AUTH_REQUEST_CODE,
-                            null, 0, 0, 0
-                        )
-                    } catch (_: Exception) {
-                        gmailSendAuthFailed()
-                    }
-                } else {
-                    val granted = result.grantedScopes.any { it == GOOGLE_SEND_SCOPE }
-                    val token = result.accessToken.orEmpty()
-                    if (granted && token.isNotBlank()) executeGmailSend(token)
-                    else gmailSendAuthFailed()
-                }
-            }
-            .addOnFailureListener {
-                if (isFinishing || isDestroyed) {
-                    pendingGmailSend = null
-                    return@addOnFailureListener
-                }
-                gmailSendAuthFailed()
-            }
-    }
-
-    @Deprecated("Activity result for Gmail send authorization resolution")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != GMAIL_SEND_AUTH_REQUEST_CODE) return
-        val result = try {
-            Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(data)
-        } catch (_: Exception) {
-            null
-        }
-        val granted = result?.grantedScopes?.any { it == GOOGLE_SEND_SCOPE } == true
-        val token = result?.accessToken.orEmpty()
-        if (granted && token.isNotBlank()) executeGmailSend(token) else gmailSendAuthFailed()
-    }
-
-    private fun gmailSendAuthFailed() {
-        pendingGmailSend = null
-        status.text = getString(R.string.mcp_gmail_action_refused, "send_permission_not_granted")
-    }
-
-    private fun executeGmailSend(token: String) {
-        val pending = pendingGmailSend ?: return
-        pendingGmailSend = null
-        val (question, proposal, capturedChatId) = pending
-        if (ChatTasks.currentId != capturedChatId ||
-            validateGmailSendProposal(proposal, question) != null
-        ) {
-            status.text = getString(R.string.mcp_gmail_action_refused, "scope_changed")
-            return
-        }
-        gmailSendCount++
-        val sendTask = Runnable {
-            // Single attempt, no auto-retry: a timeout must not double-send.
-            val outcome = gmailSendClient.send(token, proposal)
-            when (outcome) {
-                is GmailSendResult.Ok -> McpSessionStore.approvalQueue.recordActivity(
-                    "gmail_send", "Sent to @${proposal.to.substringAfter('@')}"
-                )
-                is GmailSendResult.Error -> McpSessionStore.approvalQueue.recordActivity(
-                    "gmail_send_err", outcome.reason
-                )
-            }
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                val textReply = when (outcome) {
-                    is GmailSendResult.Ok ->
-                        getString(R.string.mcp_gmail_send_done, proposal.to)
-                    is GmailSendResult.Error ->
-                        getString(R.string.mcp_gmail_action_failed, outcome.reason)
-                }
-                status.text = ""
-                if (ChatTasks.currentId == capturedChatId) {
-                    if (!ChatTasks.chat(question, textReply)) status.text = textReply
-                } else {
-                    Toast.makeText(this@ControlActivity, textReply, Toast.LENGTH_LONG).show()
-                }
-            }
-        }
-        // The user already approved: run even if this activity instance is
-        // being recreated (worker may already be shut down).
-        try {
-            worker.execute(sendTask)
-        } catch (_: Exception) {
-            Thread(sendTask, "gmail-send").start()
         }
     }
 

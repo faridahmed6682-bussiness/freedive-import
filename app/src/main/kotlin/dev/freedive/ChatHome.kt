@@ -9,14 +9,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
-import android.text.SpannableStringBuilder
-import android.text.Spanned
 import android.text.TextUtils
 import android.text.format.DateUtils
-import android.text.style.BackgroundColorSpan
-import android.text.style.ForegroundColorSpan
-import android.text.style.RelativeSizeSpan
-import android.text.style.TypefaceSpan
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -48,8 +42,7 @@ internal class ChatHome(
     private val host: Activity,
     private val changeMode: (ChatMode) -> Unit,
     private val switch: (String?, Boolean) -> Unit,
-    private val stop: () -> Unit,
-    private val openRepo: () -> Unit = {}
+    private val stop: () -> Unit
 ) {
     private val ui = ControlViews(host)
     private val modes = ChatModes(ui, changeMode)
@@ -71,7 +64,6 @@ internal class ChatHome(
     private val expanded = mutableSetOf<Long>()
     private lateinit var portrait: PipPortrait
     private lateinit var handle: ImageButton
-    private lateinit var repoChip: Button
     private var drawer: Dialog? = null
     private var empty = true
     private var typing = false
@@ -156,29 +148,11 @@ internal class ChatHome(
                 })
             }
             val latest = Runnable { follow() }
-            repoChip = button(R.string.mcp_github_chip_connect, R.id.chat_repo_chip, card).apply {
-                minHeight = dp(48)
-                textSize = 13f
-                isSingleLine = true
-                ellipsize = TextUtils.TruncateAt.END
-                setTextColor(mint)
-                background = ripple(card, 20).also {
-                    (it.getDrawable(0) as? android.graphics.drawable.GradientDrawable)?.setStroke(dp(1), stroke)
-                }
-                setPadding(dp(14), dp(6), dp(14), dp(6))
-                visibility = View.GONE
-                setOnClickListener { openRepo() }
-            }
             column().apply {
                 setBackgroundColor(ink)
                 setPadding(margin, dp(6), margin, dp(1))
                 post { requestApplyInsets() }
                 line(header, 0)
-                addView(repoChip, fit().apply {
-                    gravity = Gravity.CENTER_HORIZONTAL
-                    topMargin = dp(2)
-                    bottomMargin = dp(2)
-                })
                 addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
                 addView(closeDisplay, fit().apply { gravity = Gravity.CENTER_HORIZONTAL })
                 line(modes, 2)
@@ -224,14 +198,6 @@ internal class ChatHome(
         closeDisplay.isVisible = !typing && host.hasPipPreview
         closeDisplay.setText(if (ChatTasks.active && mode == ChatMode.BACKGROUND)
             R.string.pip_display_end else R.string.pip_display_close)
-        val bound = ChatTasks.currentRepo()
-        val showRepoChip = mode == ChatMode.TEXT && !typing && (bound != null || McpSessionStore.github.connected)
-        repoChip.isVisible = showRepoChip
-        if (showRepoChip) {
-            repoChip.text = if (bound != null) "● ${bound.ownerRepo} · ${bound.branch}"
-            else host.getString(R.string.mcp_github_chip_connect)
-            repoChip.setTextColor(if (bound != null) mint else muted)
-        }
         val toggle = intro.findViewById<Button>(R.id.control_toggle)
         handle.contentDescription = toggle.text
         handle.setImageDrawable(toggle.compoundDrawablesRelative.first()?.constantState?.newDrawable())
@@ -313,7 +279,7 @@ internal class ChatHome(
                 })
             }
             addView(label(size = 16, color = primaryText).apply {
-                text = if (mine) body else formatChatReply(body, dark, muted)
+                text = body
                 setPadding(dp(15), dp(11), dp(15), dp(11))
                 setTextIsSelectable(true)
                 setLineSpacing(dp(3).toFloat(), 1f)
@@ -325,48 +291,6 @@ internal class ChatHome(
             })
         }
         feed.line(row, if (mine) 15 else 9)
-    }
-
-    private fun formatChatReply(body: String, dark: Boolean, labelColor: Int): CharSequence {
-        if ("```" !in body) return body
-        val codeBg = if (dark) 0xFF1E222A.toInt() else 0xFFEFEAE9.toInt()
-        val out = SpannableStringBuilder()
-        var inFence = false
-        val lines = body.split('\n')
-        for ((index, line) in lines.withIndex()) {
-            val trimmed = line.trimStart()
-            if (trimmed.startsWith("```")) {
-                if (!inFence) {
-                    inFence = true
-                    val lang = trimmed.removePrefix("```").trim()
-                    if (lang.isNotEmpty()) {
-                        if (out.isNotEmpty() && out.last() != '\n') out.append('\n')
-                        val start = out.length
-                        out.append(lang)
-                        out.setSpan(TypefaceSpan("monospace"), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                        out.setSpan(RelativeSizeSpan(0.8f), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                        out.setSpan(ForegroundColorSpan(labelColor), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                        out.append('\n')
-                    }
-                } else {
-                    inFence = false
-                    if (index < lines.lastIndex && out.isNotEmpty() && out.last() != '\n') out.append('\n')
-                }
-                continue
-            }
-            val start = out.length
-            out.append(line)
-            if (inFence) {
-                if (out.length > start) {
-                    out.setSpan(TypefaceSpan("monospace"), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    out.setSpan(RelativeSizeSpan(0.88f), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    out.setSpan(BackgroundColorSpan(codeBg), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                }
-            }
-            if (index < lines.lastIndex) out.append('\n')
-        }
-        while (out.isNotEmpty() && out.last() == '\n') out.delete(out.length - 1, out.length)
-        return out
     }
 
     private fun task(turn: ChatMessage): View = with(ui) {

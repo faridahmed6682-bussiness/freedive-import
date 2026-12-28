@@ -26,12 +26,9 @@ internal const val PLANNER_MAX_TOKENS = 512
 internal const val AGENT_MAX_TOKENS = 1024
 internal const val DRAW_MAX_TOKENS = 4096
 internal const val PHONE_DRAW_MAX_TOKENS = 1536
-internal const val CHAT_MAX_TOKENS = 4096
-internal const val PHONE_CHAT_MAX_TOKENS = 1536
 private val AgentTurn.allowsDrawing get() = !standalone && !answerOnly && !readOnly && !needsSource && keypad == null
 internal fun outputBudget(turn: AgentTurn?, phone: Boolean = false): Int = when {
     turn == null -> PLANNER_MAX_TOKENS
-    turn.chatOnly -> if (phone) PHONE_CHAT_MAX_TOKENS else CHAT_MAX_TOKENS
     !turn.allowsDrawing -> AGENT_MAX_TOKENS
     phone -> PHONE_DRAW_MAX_TOKENS
     else -> DRAW_MAX_TOKENS
@@ -312,7 +309,7 @@ internal class PlannerClient(
     ): PlannerResult {
         val budget = when {
             config.provider == ModelProvider.FREE -> FREE_TIMEOUT_MS
-            turn?.allowsDrawing == true || turn?.chatOnly == true -> DRAW_TIMEOUT_MS
+            turn?.allowsDrawing == true -> DRAW_TIMEOUT_MS
             else -> TIMEOUT_MS
         }
         return execute(budget, { PlannerResult(error = it) }) {
@@ -468,20 +465,19 @@ internal class PlannerClient(
             },
             consume = { response ->
             PipTiming.mark("response_headers")
-            val chatOnly = turn?.chatOnly == true
             when {
                 mode == ResponsesMode.STREAM ->
-                    chatGptReply(response.body.byteStream(), goal, labels, turn != null, config.account != null, delta, chatOnly)
+                    chatGptReply(response.body.byteStream(), goal, labels, turn != null, config.account != null, delta)
                 mode == ResponsesMode.JSON -> {
                     val data = response.bounded(MAX_REPLY_BYTES).decodeToString(throwOnInvalidSequence = true)
-                    responsesOutput(checkedObject(data), goal, labels, turn != null, account = false, chatOnly = chatOnly)
+                    responsesOutput(checkedObject(data), goal, labels, turn != null, account = false)
                 }
                 turn != null && response.body.contentType()?.subtype == "event-stream" ->
-                    agentStream(response.body.byteStream(), config.account != null, delta, chatOnly)
+                    agentStream(response.body.byteStream(), config.account != null, delta)
                 else -> {
                     // Some compatible endpoints always return a single JSON response.
                     val reply = response.bounded(MAX_REPLY_BYTES)
-                    parsePlannerReply(reply, reply.size, goal, labels, turn != null, config.account != null, chatOnly)
+                    parsePlannerReply(reply, reply.size, goal, labels, turn != null, config.account != null)
                 }
             }
             }

@@ -10,10 +10,6 @@
     <item type="id" name="mcp_github_refresh" />
     <item type="id" name="mcp_github_open" />
     <item type="id" name="mcp_github_run_ci" />
-    <item type="id" name="mcp_github_create_repo" />
-    <item type="id" name="mcp_github_deploy_pages" />
-    <item type="id" name="mcp_github_build_android" />
-    <item type="id" name="chat_repo_chip" />
     <item type="id" name="mcp_local_toggle" />
     <item type="id" name="mcp_local_check" />
     <item type="id" name="mcp_skill_search" />
@@ -75,71 +71,19 @@
     <string name="mcp_github_pick_repo">Choose a repository</string>
     <string name="mcp_github_no_repos">No repositories found yet. Install Nexus Agent 6682 on your repos first.</string>
     <string name="mcp_github_enter_manual">Enter manually</string>
-    <string name="mcp_github_create_repo">Create new repository</string>
-    <string name="mcp_github_create_name_hint">Repository name (for example: my-app)</string>
-    <string name="mcp_github_create_desc_hint">Short description (optional)</string>
-    <string name="mcp_github_create_private">Private repository</string>
-    <string name="mcp_github_create_readme">Initialize with README</string>
-    <string name="mcp_github_create_bind">Connect to current chat</string>
-    <string name="mcp_github_create_action">Create</string>
-    <string name="mcp_github_creating_repo">Creating repository…</string>
-    <string name="mcp_github_created_repo">Created %1$s</string>
-    <string name="mcp_github_create_failed">Could not create repository. Check token scope (repo write / Administration).</string>
-    <string name="mcp_github_bad_repo_name">Use only letters, numbers, dots, dashes, or underscores.</string>
-    <string name="mcp_github_chat_bind">Connect repo to current chat</string>
-    <string name="mcp_github_chat_bound">This chat is locked to %1$s (%2$s)</string>
-    <string name="mcp_github_chat_unbound">No repo connected to this chat</string>
-    <string name="mcp_github_chat_unbind">Disconnect from this chat</string>
-    <string name="mcp_github_chat_open_hub">Open MCP Hub / Create repo</string>
-    <string name="mcp_github_chat_bind_prompt">Connect a repository to this chat only. Actions will never run outside it.</string>
-    <string name="mcp_github_push_title">Approve GitHub push</string>
-    <string name="mcp_github_delete_title">Approve GitHub delete</string>
-    <string name="mcp_github_push_confirm">Repo: %1$s (%2$s)\nPath: %3$s\nCommit: %4$s\n\nPreview:\n%5$s</string>
-    <string name="mcp_github_delete_confirm">Repo: %1$s (%2$s)\nPath: %3$s\nCommit: %4$s\n\nThis will delete this file from the branch.</string>
-    <string name="mcp_github_approve_push">Push file</string>
-    <string name="mcp_github_approve_delete">Delete file</string>
-    <string name="mcp_github_push_done">Pushed %1$s to %2$s (%3$s)%4$s</string>
-    <string name="mcp_github_delete_done">Deleted %1$s from %2$s (%3$s)%4$s</string>
-    <string name="mcp_github_action_failed">GitHub rejected the change (%1$s).</string>
-    <string name="mcp_github_action_refused">Blocked: %1$s</string>
-    <string name="mcp_github_action_working">Updating GitHub…</string>
-    <string name="mcp_gmail_send_title">Send this email?</string>
-    <string name="mcp_gmail_send_confirm">To: %1$s\nSubject: %2$s\n\n%3$s\n\nNothing is sent until you tap Send email.</string>
-    <string name="mcp_gmail_approve_send">Send email</string>
-    <string name="mcp_gmail_send_done">Email sent to %1$s</string>
-    <string name="mcp_gmail_action_failed">Gmail rejected the send (%1$s).</string>
-    <string name="mcp_gmail_action_refused">Email not sent: %1$s</string>
-    <string name="mcp_gmail_action_working">Sending email…</string>
-    <string name="mcp_github_chip_connect">Connect GitHub repo</string>
 
-    <string name="mcp_integrations_note">No API key to paste anywhere. Context7 and Exa connect directly, Notion signs in in your browser, Android Skills and web fetch run offline on this phone. Tokens stay in memory only.</string>
+    <string name="mcp_integrations_note">Optional remote MCP servers stay off until you connect them. Tokens stay in memory only.</string>
     <string name="mcp_connector_github_desc">Inspect repos, commits, CI runs, and releases</string>
     <string name="mcp_connector_context7_desc">Fetch current official library documentation</string>
-    <string name="mcp_connector_android_skills_desc">Offline bundled Android &amp; app skills, searched on this phone</string>
-    <string name="mcp_connector_obscura_desc">Fetch web pages on-device; search runs via Exa/Tavily</string>
     <string name="mcp_connector_notion_desc">Search and update Notion pages and databases</string>
-    <string name="mcp_connector_tavily_desc">Structured AI research search via Tavily, key held by your proxy</string>
-    <string name="mcp_connector_exa_desc">Semantic web search via Exa MCP</string>
-    <string name="mcp_connector_workspace_desc">Gmail search + send (you approve before sending)</string>
-    <string name="mcp_connector_shizuku_desc">Local 127.0.0.1 Shizuku / Termux MCP bridge</string>
+    <string name="mcp_connector_brave_desc">Live web search via Brave Search MCP</string>
+    <string name="mcp_connector_tavily_desc">Structured AI research search via Tavily MCP</string>
+    <string name="mcp_connector_workspace_desc">Gmail, Calendar, Drive, Docs and Sheets</string>
     <string name="mcp_connector_custom_desc">Any HTTPS MCP URL or local Termux 127.0.0.1 server</string>
     <string name="mcp_state_off">Off</string>
     <string name="mcp_state_configured">Saved</string>
     <string name="mcp_state_connected">Connected · %1$d tools</string>
     <string name="mcp_state_failed">Connection failed</string>
-    <string name="mcp_state_ready">Ready · tap to connect, no key needed</string>
-    <string name="mcp_state_needs_key">Needs your free API key</string>
-    <string name="mcp_state_needs_oauth">Needs OAuth sign-in (not supported yet)</string>
-    <string name="mcp_state_local_only">Local only · no hosted server</string>
-    <string name="mcp_state_auth_failed">Key rejected · check your API key</string>
-    <string name="mcp_connect">Connect</string>
-    <string name="mcp_preset_note_ready">Pre-configured by Freedive. Connecting lets chat send your question to this server. No key needed.</string>
-    <string name="mcp_preset_note_key">This service needs an API key, which Freedive never asks you to paste.</string>
-    <string name="mcp_preset_note_custom">Connecting lets chat send your question to this server.</string>
-    <string name="mcp_preset_note_shizuku">Local bridge on this phone (127.0.0.1:8787). Start it in Termux first, then connect.</string>
-    <string name="mcp_state_reconnect">Saved · tap to reconnect</string>
-    <string name="mcp_preset_note_oauth">This service only allows OAuth sign-in, which Freedive does not support yet. It cannot connect today.</string>
-    <string name="mcp_preset_note_local">This tool has no hosted server; it only runs locally (PC/Termux). It cannot connect from here today.</string>
     <string name="mcp_url_label">MCP server URL</string>
     <string name="mcp_url_hint">https://…/mcp</string>
     <string name="mcp_token_label">API key or Bearer token (optional)</string>
@@ -150,17 +94,6 @@
     <string name="mcp_save">Save</string>
     <string name="mcp_remove">Remove</string>
 
-    <string name="mcp_state_oauth_ready">Ready · tap to sign in in browser</string>
-    <string name="mcp_state_offline_ready">Ready · works offline on this phone</string>
-    <string name="mcp_state_proxy_pending">Proxy setup pending · no key needed in app</string>
-    <string name="mcp_state_setup_pending">One-time Google setup pending</string>
-    <string name="mcp_oauth_failed">Sign-in did not complete. Try Connect again.</string>
-    <string name="mcp_preset_note_proxy">Pre-configured through a proxy that holds the key as a server secret. Connecting lets chat send your question to Tavily through that proxy. No key in this app.</string>
-    <string name="mcp_preset_note_proxy_pending">Tavily needs an API key, so it runs through your own free Cloudflare proxy instead of asking for a key here. Deploy worker/mcp-proxy, add the key as a Worker secret, set the proxy URL in the app build, and this becomes one-tap. Until then it cannot connect.</string>
-    <string name="mcp_preset_note_notion">Sign in to Notion in your browser; Freedive never sees your password and no key is pasted. Chat can then search your Notion (read-only) when you mention Notion. The token stays in memory only.</string>
-    <string name="mcp_preset_note_google">One-tap Google sign-in on this phone. Gmail search, plus sending only when you approve the exact email first. Nothing is changed or deleted. No URL or API key to enter.</string>
-    <string name="mcp_preset_note_android_skills">Runs fully offline: searches the bundled Android and app skill rules already on this phone. Nothing leaves the device.</string>
-    <string name="mcp_preset_note_obscura">Obscura itself only runs on a PC/server, so Freedive uses an on-device alternative: direct web-page fetch here, with search through Exa/Tavily when connected. Not a stealth browser.</string>
     <string name="mcp_local_note">Runs only on this phone (127.0.0.1) with an ephemeral pairing token. No PC, no shell access, off by default.</string>
     <string name="mcp_local_stopped">Server stopped</string>
     <string name="mcp_local_running">Listening on %1$s</string>
@@ -207,10 +140,6 @@
     <string name="mcp_local_ui_result">Active app: %1$s · %2$d readable element(s)</string>
     <string name="mcp_local_ui_unavailable">UI tree unavailable: %1$s</string>
     <string name="mcp_tab_local_pending">%1$s (%2$d)</string>
-    <string name="mcp_cache_label">Auto-expiring cache (24h)</string>
-    <string name="mcp_cache_summary">%1$d item(s) · %2$d KB used (max 2 MB, auto-cleaned after 24h)</string>
-    <string name="mcp_cache_clear">Clear cache now</string>
-    <string name="mcp_cache_cleared">Cleared %1$d cached MCP item(s).</string>
 
     <string name="mcp_skills_note">Offline app skills stay on this phone and add up to 5 safe hints per step.</string>
     <string name="mcp_skills_search_hint">Search skills (e.g. YouTube search, Wi-Fi)</string>
@@ -218,12 +147,4 @@
     <string name="mcp_skills_empty">No matching offline skills found.</string>
     <string name="mcp_skills_disabled">Bundled skills are turned off. Enable them in Skills settings.</string>
     <string name="mcp_skills_open">Manage all Skills</string>
-    <string name="mcp_github_deploy_pages">Deploy website (GitHub Pages)</string>
-    <string name="mcp_github_build_android">Build Android APK (GitHub Actions)</string>
-    <string name="mcp_github_deploy_confirm">Repo: %1$s (%2$s)\n\nThis pushes the built-in Pages workflow (.github/workflows/pages.yml), enables GitHub Pages, and starts a deploy. Free Pages needs a PUBLIC repository, and the WHOLE repository root will be published, public at:\n%3$s</string>
-    <string name="mcp_github_build_confirm">Repo: %1$s (%2$s)\n\nThis pushes the built-in Android build workflow (.github/workflows/android-build.yml) and starts it. The repo must already contain a Gradle Android project (gradlew). The debug APK will be a workflow artifact; nothing is signed or released.</string>
-    <string name="mcp_github_deploy_working">Setting up deploy…</string>
-    <string name="mcp_github_deploy_done">Deploy started. Site: %1$s\nActions: %2$s</string>
-    <string name="mcp_github_build_done">Build started. Actions: %1$s</string>
-    <string name="mcp_github_deploy_failed">Deploy setup failed (%1$s). Free Pages needs a public repository.</string>
 </resources>

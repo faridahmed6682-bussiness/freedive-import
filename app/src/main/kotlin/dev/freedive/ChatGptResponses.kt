@@ -141,7 +141,7 @@ internal fun chatGptReply(
 // Deltas can paint a temporary sketch. Only a complete message can authorize an action.
 internal fun chatGptReply(
     stream: InputStream, goal: String, labels: List<String>, agent: Boolean = false,
-    account: Boolean = true, delta: ((String) -> Unit)? = null, chatOnly: Boolean = false
+    account: Boolean = true, delta: ((String) -> Unit)? = null
 ): PlannerResult = try {
     var completed: JSONObject? = null
     var streamed: StringBuilder? = null
@@ -185,7 +185,7 @@ internal fun chatGptReply(
         val item = response.getJSONArray("output").getJSONObject(index)
         require(item.getString("type") == "message" && item.get("phase") == phase)
     }
-    responsesOutput(response, goal, labels, agent, account, streamed, chatOnly)
+    responsesOutput(response, goal, labels, agent, account, streamed)
 } catch (failure: ProviderFailure) {
     PlannerResult(error = failure.reason)
 } catch (_: Exception) {
@@ -193,8 +193,7 @@ internal fun chatGptReply(
 }
 
 internal fun responsesOutput(
-    response: JSONObject, goal: String, labels: List<String>, agent: Boolean, account: Boolean,
-    streamed: CharSequence? = null, chatOnly: Boolean = false
+    response: JSONObject, goal: String, labels: List<String>, agent: Boolean, account: Boolean, streamed: CharSequence? = null
 ): PlannerResult {
     if (!response.isNull("error") || !response.isNull("incomplete_details")) throw ProviderFailure(response.error(account))
     require(response.getString("status") == "completed")
@@ -223,6 +222,6 @@ internal fun responsesOutput(
     streamed?.let { require(text.contentEquals(it)) }
     val usage = if (response.isNull("usage")) null
         else response.getJSONObject("usage").usageCounts("input_tokens", "output_tokens")
-    return if (agent) parseAgentReply(text, usage, chatOnly)
+    return if (agent) parseAgentReply(text, usage)
     else PlannerResult(parseSteps(text, goal, labels), usage)
 }
