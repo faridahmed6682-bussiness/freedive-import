@@ -103,6 +103,13 @@
     <string name="mcp_github_action_failed">GitHub rejected the change (%1$s).</string>
     <string name="mcp_github_action_refused">Blocked: %1$s</string>
     <string name="mcp_github_action_working">Updating GitHub…</string>
+    <string name="mcp_gmail_send_title">Send this email?</string>
+    <string name="mcp_gmail_send_confirm">To: %1$s\nSubject: %2$s\n\n%3$s\n\nNothing is sent until you tap Send email.</string>
+    <string name="mcp_gmail_approve_send">Send email</string>
+    <string name="mcp_gmail_send_done">Email sent to %1$s</string>
+    <string name="mcp_gmail_action_failed">Gmail rejected the send (%1$s).</string>
+    <string name="mcp_gmail_action_refused">Email not sent: %1$s</string>
+    <string name="mcp_gmail_action_working">Sending email…</string>
     <string name="mcp_github_chip_connect">Connect GitHub repo</string>
 
     <string name="mcp_integrations_note">No API key to paste anywhere. Context7 and Exa connect directly, Notion signs in in your browser, Android Skills and web fetch run offline on this phone. Tokens stay in memory only.</string>
@@ -113,7 +120,7 @@
     <string name="mcp_connector_notion_desc">Search and update Notion pages and databases</string>
     <string name="mcp_connector_tavily_desc">Structured AI research search via Tavily, key held by your proxy</string>
     <string name="mcp_connector_exa_desc">Semantic web search via Exa MCP</string>
-    <string name="mcp_connector_workspace_desc">Gmail search (read-only)</string>
+    <string name="mcp_connector_workspace_desc">Gmail search + send (you approve before sending)</string>
     <string name="mcp_connector_shizuku_desc">Local 127.0.0.1 Shizuku / Termux MCP bridge</string>
     <string name="mcp_connector_custom_desc">Any HTTPS MCP URL or local Termux 127.0.0.1 server</string>
     <string name="mcp_state_off">Off</string>
@@ -151,7 +158,7 @@
     <string name="mcp_preset_note_proxy">Pre-configured through a proxy that holds the key as a server secret. Connecting lets chat send your question to Tavily through that proxy. No key in this app.</string>
     <string name="mcp_preset_note_proxy_pending">Tavily needs an API key, so it runs through your own free Cloudflare proxy instead of asking for a key here. Deploy worker/mcp-proxy, add the key as a Worker secret, set the proxy URL in the app build, and this becomes one-tap. Until then it cannot connect.</string>
     <string name="mcp_preset_note_notion">Sign in to Notion in your browser; Freedive never sees your password and no key is pasted. Chat can then search your Notion (read-only) when you mention Notion. The token stays in memory only.</string>
-    <string name="mcp_preset_note_google">One-tap Google sign-in on this phone. Read-only Gmail search only; nothing is sent, changed or deleted. No URL or API key to enter.</string>
+    <string name="mcp_preset_note_google">One-tap Google sign-in on this phone. Gmail search, plus sending only when you approve the exact email first. Nothing is changed or deleted. No URL or API key to enter.</string>
     <string name="mcp_preset_note_android_skills">Runs fully offline: searches the bundled Android and app skill rules already on this phone. Nothing leaves the device.</string>
     <string name="mcp_preset_note_obscura">Obscura itself only runs on a PC/server, so Freedive uses an on-device alternative: direct web-page fetch here, with search through Exa/Tavily when connected. Not a stealth browser.</string>
     <string name="mcp_local_note">Runs only on this phone (127.0.0.1) with an ephemeral pairing token. No PC, no shell access, off by default.</string>

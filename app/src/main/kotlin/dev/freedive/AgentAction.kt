@@ -47,6 +47,13 @@ internal sealed interface AgentAction {
         val content: String? = null,
         val delete: Boolean = false
     ) : AgentAction
+    // Parsed strictly in Text Chat (chatOnly = true) and always gated by
+    // explicit user approval of the exact recipient/subject/body.
+    data class EmailSend(
+        val to: String,
+        val subject: String,
+        val body: String
+    ) : AgentAction
 }
 
 // Model reports are hints. Only Android can establish a recovery condition.
@@ -121,6 +128,24 @@ internal fun parseAgentReply(
                 AgentAction.GitHubWrite(repo, path, message, content = null, delete = true)
             }
             return PlannerResult(usage = usage, action = action)
+        }
+    }
+    if (chatOnly && "\"gmailSend\"" in content) {
+        val obj = checkedObject(content)
+        if (obj.has("gmailSend")) {
+            require(obj.length() == 1)
+            val spec = obj.getJSONObject("gmailSend")
+            require(spec.length() == 3 && spec.has("to") && spec.has("subject") && spec.has("body"))
+            val to = spec.getString("to").trim()
+            val subject = spec.getString("subject").trim()
+            val body = spec.getString("body").trim()
+            require(isValidEmailRecipient(to))
+            require(validDraftPart(subject, subject = true))
+            require(validDraftPart(body, subject = false))
+            return PlannerResult(
+                usage = usage,
+                action = AgentAction.EmailSend(to, subject, body)
+            )
         }
     }
     return strictReader(content).use { reader ->

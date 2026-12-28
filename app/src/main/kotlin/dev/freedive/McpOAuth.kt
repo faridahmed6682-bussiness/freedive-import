@@ -32,11 +32,15 @@ internal const val NOTION_OAUTH_REDIRECT = "dev.freedive.control:/oauth/notion"
 // "Use this client for an AI-powered agent"). Sign-in uses Play Services
 // AuthorizationClient (the supported Android-client path; Google rejects
 // custom-scheme redirects for Android clients), so no Client ID/secret or
-// URL/API field exists in the app. Read-only scopes only.
+// URL/API field exists in the app. Connect scope is read-only Gmail search.
+// Sending uses a separate just-in-time gmail.send authorization, requested
+// only after the user approves the exact email in chat (see GmailSend.kt),
+// so the search token is never send-capable. No modify/delete scope.
 internal const val GOOGLE_MCP_GMAIL_URL = "https://gmailmcp.googleapis.com/mcp/v1self"
 internal val GOOGLE_OAUTH_SCOPES = listOf(
     "https://www.googleapis.com/auth/gmail.readonly"
 )
+internal const val GOOGLE_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
 
 internal data class McpOAuthTokens(
     val accessToken: String,

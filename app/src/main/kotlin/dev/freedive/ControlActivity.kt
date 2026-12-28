@@ -23,6 +23,9 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.Scope
 import androidx.core.view.doOnPreDraw
 import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
@@ -41,6 +44,8 @@ class ControlActivity : Activity() {
     private var pending: (() -> Unit)? = null
     private var pendingLaunch: (() -> Unit)? = null
     private var githubApprovalDialog: AlertDialog? = null
+    private var gmailApprovalDialog: AlertDialog? = null
+    private val gmailSendClient = GmailSendClient()
     private var listenWhenFocused = false
     private lateinit var home: ChatHome
     private val chatSettings by lazy { getSharedPreferences("freedive.chat", MODE_PRIVATE) }
@@ -364,6 +369,12 @@ class ControlActivity : Activity() {
 
     private companion object {
         const val MICROPHONE = 1
+        const val GMAIL_SEND_AUTH_REQUEST_CODE = 4108
+        const val MAX_GMAIL_SENDS_PER_SESSION = 5
+        // Process-level so activity recreation during the Play Services
+        // consent resolution cannot silently drop an approved send.
+        var pendingGmailSend: Triple<String, AgentAction.EmailSend, String>? = null
+        var gmailSendCount = 0
     }
 
     override fun onStart() {
@@ -406,6 +417,8 @@ class ControlActivity : Activity() {
     override fun onDestroy() {
         githubApprovalDialog?.dismiss()
         githubApprovalDialog = null
+        gmailApprovalDialog?.dismiss()
+        gmailApprovalDialog = null
         if (::home.isInitialized) home.dispose()
         worker.shutdownNow()
         super.onDestroy()
@@ -414,6 +427,11 @@ class ControlActivity : Activity() {
     private fun cancel(reason: Int?) {
         githubApprovalDialog?.dismiss()
         githubApprovalDialog = null
+        gmailApprovalDialog?.dismiss()
+        gmailApprovalDialog = null
+        // pendingGmailSend survives pause/recreation: the consent sheet
+        // itself pauses this activity, and the approved send must not
+        // be silently dropped. It is cleared on result/failure.
         if (voice.isListening) voice.cancel()
         if (pending != null || pendingLaunch != null) home.render()
         pending?.invoke()
@@ -526,6 +544,20 @@ class ControlActivity : Activity() {
                             } else {
                                 updateActions()
                                 confirmGitHubWrite(text, reply, currentBinding, ChatTasks.currentId)
+                            }
+                        }
+                        reply is AgentAction.EmailSend -> {
+                            val google = McpSessionStore.connector(McpConnectorPreset.GOOGLE_WORKSPACE)
+                            val rejectReason = validateGmailSendProposal(reply, text)
+                            if (rejectReason != null || google?.connected != true || google.token.isBlank()) {
+                                updateActions()
+                                status.text = getString(
+                                    R.string.mcp_gmail_action_refused,
+                                    rejectReason ?: "google_not_connected"
+                                )
+                            } else {
+                                updateActions()
+                                confirmGmailSend(text, reply, ChatTasks.currentId)
                             }
                         }
                         else -> {
@@ -660,6 +692,149 @@ class ControlActivity : Activity() {
         dialog.setOnDismissListener { if (githubApprovalDialog === dialog) githubApprovalDialog = null }
         githubApprovalDialog = dialog
         dialog.show()
+    }
+
+    // Email is sent ONLY from this dialog's positive button, after the user
+    // sees the exact recipient, subject and full body. Cancel sends nothing.
+    private fun confirmGmailSend(
+        question: String,
+        proposal: AgentAction.EmailSend,
+        capturedChatId: String
+    ) {
+        val message = getString(
+            R.string.mcp_gmail_send_confirm,
+            proposal.to, proposal.subject, proposal.body
+        )
+        gmailApprovalDialog?.dismiss()
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.mcp_gmail_send_title)
+            .setMessage(message)
+            .setNegativeButton(android.R.string.cancel) { _, _ ->
+                status.setText(R.string.model_cancelled)
+            }
+            .setPositiveButton(R.string.mcp_gmail_approve_send) { _, _ ->
+                val google = McpSessionStore.connector(McpConnectorPreset.GOOGLE_WORKSPACE)
+                if (google?.connected != true || ChatTasks.currentId != capturedChatId) {
+                    status.text = getString(R.string.mcp_gmail_action_refused, "scope_changed")
+                    return@setPositiveButton
+                }
+                if (gmailSendCount >= MAX_GMAIL_SENDS_PER_SESSION) {
+                    status.text = getString(R.string.mcp_gmail_action_refused, "session_limit")
+                    return@setPositiveButton
+                }
+                val reject = validateGmailSendProposal(proposal, question)
+                if (reject != null) {
+                    status.text = getString(R.string.mcp_gmail_action_refused, reject)
+                    return@setPositiveButton
+                }
+                goal.text.clear()
+                status.setText(R.string.mcp_gmail_action_working)
+                authorizeGmailSend(question, proposal, capturedChatId)
+            }
+            .create()
+        dialog.setOnDismissListener { if (gmailApprovalDialog === dialog) gmailApprovalDialog = null }
+        gmailApprovalDialog = dialog
+        dialog.show()
+    }
+
+    // Just-in-time gmail.send authorization: requested only after approval,
+    // used once, never stored. The Hub search token stays read-only.
+    private fun authorizeGmailSend(
+        question: String,
+        proposal: AgentAction.EmailSend,
+        capturedChatId: String
+    ) {
+        pendingGmailSend = Triple(question, proposal, capturedChatId)
+        val request = AuthorizationRequest.builder()
+            .setRequestedScopes(listOf(Scope(GOOGLE_SEND_SCOPE)))
+            .build()
+        Identity.getAuthorizationClient(this)
+            .authorize(request)
+            .addOnSuccessListener { result ->
+                val pendingIntent = result.pendingIntent
+                if (result.hasResolution() && pendingIntent != null) {
+                    try {
+                        startIntentSenderForResult(
+                            pendingIntent.intentSender, GMAIL_SEND_AUTH_REQUEST_CODE,
+                            null, 0, 0, 0
+                        )
+                    } catch (_: Exception) {
+                        gmailSendAuthFailed()
+                    }
+                } else {
+                    val granted = result.grantedScopes.any { it.scopeUri == GOOGLE_SEND_SCOPE }
+                    val token = result.accessToken.orEmpty()
+                    if (granted && token.isNotBlank()) executeGmailSend(token)
+                    else gmailSendAuthFailed()
+                }
+            }
+            .addOnFailureListener { gmailSendAuthFailed() }
+    }
+
+    @Deprecated("Activity result for Gmail send authorization resolution")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != GMAIL_SEND_AUTH_REQUEST_CODE) return
+        val result = try {
+            Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(data)
+        } catch (_: Exception) {
+            null
+        }
+        val granted = result?.grantedScopes?.any { it.scopeUri == GOOGLE_SEND_SCOPE } == true
+        val token = result?.accessToken.orEmpty()
+        if (granted && token.isNotBlank()) executeGmailSend(token) else gmailSendAuthFailed()
+    }
+
+    private fun gmailSendAuthFailed() {
+        pendingGmailSend = null
+        status.text = getString(R.string.mcp_gmail_action_refused, "send_permission_not_granted")
+    }
+
+    private fun executeGmailSend(token: String) {
+        val pending = pendingGmailSend ?: return
+        pendingGmailSend = null
+        val (question, proposal, capturedChatId) = pending
+        if (ChatTasks.currentId != capturedChatId ||
+            validateGmailSendProposal(proposal, question) != null
+        ) {
+            status.text = getString(R.string.mcp_gmail_action_refused, "scope_changed")
+            return
+        }
+        gmailSendCount++
+        val sendTask = Runnable {
+            // Single attempt, no auto-retry: a timeout must not double-send.
+            val outcome = gmailSendClient.send(token, proposal)
+            when (outcome) {
+                is GmailSendResult.Ok -> McpSessionStore.approvalQueue.recordActivity(
+                    "gmail_send", "Sent to @${proposal.to.substringAfter('@')}"
+                )
+                is GmailSendResult.Error -> McpSessionStore.approvalQueue.recordActivity(
+                    "gmail_send_err", outcome.reason
+                )
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val textReply = when (outcome) {
+                    is GmailSendResult.Ok ->
+                        getString(R.string.mcp_gmail_send_done, proposal.to)
+                    is GmailSendResult.Error ->
+                        getString(R.string.mcp_gmail_action_failed, outcome.reason)
+                }
+                status.text = ""
+                if (ChatTasks.currentId == capturedChatId) {
+                    if (!ChatTasks.chat(question, textReply)) status.text = textReply
+                } else {
+                    Toast.makeText(this@ControlActivity, textReply, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        // The user already approved: run even if this activity instance is
+        // being recreated (worker may already be shut down).
+        try {
+            worker.execute(sendTask)
+        } catch (_: Exception) {
+            Thread(sendTask, "gmail-send").start()
+        }
     }
 
     // Only a named, built-in destination can be offered without screen controls.

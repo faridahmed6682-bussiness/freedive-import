@@ -100,8 +100,11 @@ internal fun selectOnDemandMcpTools(
     if (clean.contains("notion", true) && McpConnectorPreset.NOTION in connectedPresets) {
         presets.add(McpConnectorPreset.NOTION)
     }
+    // On a send-intent turn, do not pull mailbox content into context:
+    // it only widens the prompt-injection surface for the proposal.
     if ((clean.contains("gmail", true) || clean.contains("calendar", true) || clean.contains("drive", true)) &&
-        McpConnectorPreset.GOOGLE_WORKSPACE in connectedPresets
+        McpConnectorPreset.GOOGLE_WORKSPACE in connectedPresets &&
+        !hasExplicitEmailSendIntent(clean)
     ) {
         presets.add(McpConnectorPreset.GOOGLE_WORKSPACE)
     }

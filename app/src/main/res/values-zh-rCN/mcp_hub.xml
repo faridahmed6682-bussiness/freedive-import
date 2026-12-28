@@ -84,6 +84,13 @@
     <string name="mcp_github_action_failed">GitHub 拒绝了此更改（%1$s）。</string>
     <string name="mcp_github_action_refused">已拦截：%1$s</string>
     <string name="mcp_github_action_working">正在更新 GitHub…</string>
+    <string name="mcp_gmail_send_title">发送这封邮件？</string>
+    <string name="mcp_gmail_send_confirm">收件人：%1$s\n主题：%2$s\n\n%3$s\n\n点“发送邮件”之前不会发送任何内容。</string>
+    <string name="mcp_gmail_approve_send">发送邮件</string>
+    <string name="mcp_gmail_send_done">邮件已发送至 %1$s</string>
+    <string name="mcp_gmail_action_failed">Gmail 拒绝发送（%1$s）。</string>
+    <string name="mcp_gmail_action_refused">邮件未发送：%1$s</string>
+    <string name="mcp_gmail_action_working">正在发送邮件…</string>
     <string name="mcp_github_chip_connect">连接 GitHub 仓库</string>
 
     <string name="mcp_integrations_note">无需粘贴任何 API 密钥。Context7 与 Exa 直接连接，Notion 在浏览器登录，Android Skills 与网页抓取在本机离线运行。令牌仅保存在内存中。</string>
@@ -94,7 +101,7 @@
     <string name="mcp_connector_notion_desc">搜索并更新 Notion 页面和数据库</string>
     <string name="mcp_connector_tavily_desc">通过 Tavily 结构化研究搜索，密钥由你的代理保管</string>
     <string name="mcp_connector_exa_desc">通过 Exa MCP 语义网页搜索</string>
-    <string name="mcp_connector_workspace_desc">Gmail 搜索（只读）</string>
+    <string name="mcp_connector_workspace_desc">Gmail 搜索 + 发送（发送前由你批准）</string>
     <string name="mcp_connector_shizuku_desc">本地 127.0.0.1 Shizuku / Termux MCP 桥接</string>
     <string name="mcp_connector_custom_desc">任意 HTTPS MCP 地址或本地 Termux 127.0.0.1 服务</string>
     <string name="mcp_state_off">关闭</string>

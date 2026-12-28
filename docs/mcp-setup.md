@@ -11,7 +11,7 @@ No MCP preset ever shows an API-key field in the app.
 | Android Skills | Bundled offline skill rules on-device | One-tap, offline |
 | Obscura Alternative | On-device page fetch; search via Exa/Tavily | One-tap |
 | Tavily | Server proxy holds the key as a secret; Cloudflare Worker ready to replace it | One-tap via shipped proxy; Cloudflare deploy pending |
-| Google Workspace | Play Services AuthorizationClient, owner's Android client (project freedive-519107), read-only scopes | One-tap (phone proof pending) |
+| Google Workspace | Play Services AuthorizationClient, owner's Android client (project freedive-519107), read-only search scope; Gmail send via just-in-time `gmail.send` after in-app approval | One-tap (phone proof pending) |
 | Custom MCP | Any HTTPS MCP URL (no key field) | Manual URL |
 | Shizuku / Termux | Local 127.0.0.1 bridge | Local only |
 
@@ -44,6 +44,12 @@ owner creates one client once:
    and their MCP services in the same project, and add the read-only scopes
    (gmail.readonly, drive.readonly, calendar.calendarlist.readonly,
    calendar.events.readonly) to the consent screen.
+5. For Gmail **send** from chat, also add the `gmail.send` scope under
+   **Google Auth Platform → Data Access** in the same project, and keep the
+   Gmail API enabled. The app requests `gmail.send` just-in-time, only
+   after the user approves the exact recipient/subject/body in a dialog;
+   the recipient must be an address the user wrote in their own message.
+   Nothing is ever sent automatically, and no modify/delete scope is used.
 
 Endpoints are per product (`gmailmcp.googleapis.com/mcp/v1self`,
 `drivemcp.googleapis.com/mcp/v1self`,
