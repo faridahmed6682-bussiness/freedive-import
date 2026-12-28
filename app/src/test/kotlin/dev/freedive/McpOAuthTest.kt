@@ -57,6 +57,25 @@ class McpOAuthTest {
         assertFalse(pending.toString().contains("codeVerifier"))
     }
 
+    @Test fun googleScopesAreReadOnly() {
+        assertTrue(GOOGLE_OAUTH_SCOPES.all { it.endsWith(".readonly") })
+        assertTrue(GOOGLE_OAUTH_SCOPES.any { it.contains("gmail") })
+        assertFalse(GOOGLE_OAUTH_SCOPES.any { it.contains("send") || it.contains("modify") })
+    }
+
+    @Test fun googleChatToolIsReadOnlySearch() {
+        assertEquals(
+            "search_threads",
+            selectRemoteTool(
+                McpConnectorPreset.GOOGLE_WORKSPACE,
+                listOf("send_message", "search_threads")
+            )
+        )
+        assertNull(
+            selectRemoteTool(McpConnectorPreset.GOOGLE_WORKSPACE, listOf("send_message"))
+        )
+    }
+
     @Test fun notionChatToolIsReadOnlySearch() {
         assertEquals(
             "notion-search",

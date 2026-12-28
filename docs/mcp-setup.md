@@ -11,7 +11,7 @@ No MCP preset ever shows an API-key field in the app.
 | Android Skills | Bundled offline skill rules on-device | One-tap, offline |
 | Obscura Alternative | On-device page fetch; search via Exa/Tavily | One-tap |
 | Tavily | Server proxy holds the key as a secret; Cloudflare Worker ready to replace it | One-tap via shipped proxy; Cloudflare deploy pending |
-| Google Workspace | Official per-product MCP servers, owner's OAuth client | Needs one-time Google setup (below) |
+| Google Workspace | Play Services AuthorizationClient, owner's Android client (project freedive-519107), read-only scopes | One-tap (phone proof pending) |
 | Brave Search | No hosted server; API key needs a payment card | Excluded card-free |
 | Custom MCP | Any HTTPS MCP URL (no key field) | Manual URL |
 | Shizuku / Termux | Local 127.0.0.1 bridge | Local only |
@@ -40,8 +40,11 @@ owner creates one client once:
 2. Application type **Android**, name `Freedive`, package
    `dev.freedive.control`, SHA-1 of the release signing key.
 3. Confirm **"Use this client for an AI-powered agent"** is ticked.
-4. Put only the **Client ID** (public identifier, not a secret) into
-   `GOOGLE_OAUTH_CLIENT_ID` in `RemoteMcpClient.kt` and rebuild.
+4. No Client ID goes into the app: Play Services matches the Android
+   client by package + signing SHA-1. Enable the Gmail/Drive/Calendar APIs
+   and their MCP services in the same project, and add the read-only scopes
+   (gmail.readonly, drive.readonly, calendar.calendarlist.readonly,
+   calendar.events.readonly) to the consent screen.
 
 Endpoints are per product (`gmailmcp.googleapis.com/mcp/v1self`,
 `drivemcp.googleapis.com/mcp/v1self`,

@@ -46,12 +46,9 @@ internal const val MCP_PROXY_BASE_URL = ""
 internal fun mcpProxyUrl(route: String): String =
     if (MCP_PROXY_BASE_URL.isBlank()) "" else MCP_PROXY_BASE_URL.trimEnd('/') + route
 
-// Google Workspace MCP needs the owner's own Google Cloud OAuth client
-// (personal-mode quick setup, "Use this client for an AI-powered agent").
-// Client ID is a public identifier, safe to ship once created; blank means
-// that one-time browser setup has not been done yet.
-internal const val GOOGLE_OAUTH_CLIENT_ID = ""
-
+// Google Workspace MCP: owner's Android OAuth client in Google Cloud
+// (project freedive-519107) is matched by package + signing SHA-1 via Play
+// Services, so no Client ID ships in the APK and no field is shown.
 internal val googleWorkspaceMcpEndpoints = listOf(
     "https://gmailmcp.googleapis.com/mcp/v1self",
     "https://drivemcp.googleapis.com/mcp/v1self",
@@ -75,7 +72,7 @@ internal enum class McpConnectorPreset(
     TAVILY("Tavily Search", R.string.mcp_connector_tavily_desc, TAVILY_PROXY_URL, "", McpPresetAvailability.READY_NO_KEY),
     EXA("Exa Search", R.string.mcp_connector_exa_desc, "https://mcp.exa.ai/mcp", "", McpPresetAvailability.READY_NO_KEY),
     NOTION("Notion", R.string.mcp_connector_notion_desc, "https://mcp.notion.com/mcp", "makenotion/notion-mcp-server", McpPresetAvailability.OAUTH_READY),
-    GOOGLE_WORKSPACE("Google Workspace", R.string.mcp_connector_workspace_desc, "", "taylorwilsdon/google_workspace_mcp", McpPresetAvailability.SETUP_PENDING),
+    GOOGLE_WORKSPACE("Google Workspace", R.string.mcp_connector_workspace_desc, GOOGLE_MCP_GMAIL_URL, "taylorwilsdon/google_workspace_mcp", McpPresetAvailability.OAUTH_READY),
     SHIZUKU_TERMUX("Shizuku / Termux (Local)", R.string.mcp_connector_shizuku_desc, "http://127.0.0.1:8787/mcp", "shizzgar/shizuku-mcp", McpPresetAvailability.LOCAL_ONLY),
     CUSTOM("Custom MCP", R.string.mcp_connector_custom_desc, "", "")
 }

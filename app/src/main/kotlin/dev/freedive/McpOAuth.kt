@@ -27,6 +27,20 @@ internal const val NOTION_OAUTH_TOKEN = "https://mcp.notion.com/token"
 internal const val NOTION_OAUTH_REGISTER = "https://mcp.notion.com/register"
 internal const val NOTION_OAUTH_REDIRECT = "dev.freedive.control:/oauth/notion"
 
+// Google Workspace MCP: owner's own Google Cloud Android client (package
+// dev.freedive.control + release SHA-1, project freedive-519107, marked
+// "Use this client for an AI-powered agent"). Sign-in uses Play Services
+// AuthorizationClient (the supported Android-client path; Google rejects
+// custom-scheme redirects for Android clients), so no Client ID/secret or
+// URL/API field exists in the app. Read-only scopes only.
+internal const val GOOGLE_MCP_GMAIL_URL = "https://gmailmcp.googleapis.com/mcp/v1self"
+internal val GOOGLE_OAUTH_SCOPES = listOf(
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/drive.readonly",
+    "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+    "https://www.googleapis.com/auth/calendar.events.readonly"
+)
+
 internal data class McpOAuthTokens(
     val accessToken: String,
     val refreshToken: String = "",

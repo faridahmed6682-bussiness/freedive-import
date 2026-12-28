@@ -25,6 +25,9 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.net.toUri
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.Scope
 import androidx.core.view.isVisible
 import java.text.DateFormat
 import java.util.Date
@@ -33,6 +36,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 // Unified MCP Hub matching Freedive's ControlViews color/button system and the pill-tab sync layout.
 class McpHubActivity : PipSettingsPage() {
+    private companion object {
+        const val GOOGLE_AUTH_REQUEST_CODE = 4107
+    }
+
     private enum class Tab { GITHUB, INTEGRATIONS, LOCAL, SKILLS }
 
     private val ui by lazy { ControlViews(this) }
@@ -198,6 +205,93 @@ class McpHubActivity : PipSettingsPage() {
             McpOAuthStore.pending = null
             Toast.makeText(this, R.string.mcp_oauth_failed, Toast.LENGTH_LONG).show()
         }
+    }
+
+    // Google Workspace: one-tap sign-in via Play Services AuthorizationClient
+    // with the owner's Android OAuth client (package + SHA-1 matched by
+    // Google). No URL/API-key/Client-ID field ever. Access token memory-only;
+    // reconnect re-authorizes silently when consent already exists.
+    private fun startGoogleOAuth() {
+        Toast.makeText(this, R.string.mcp_testing, Toast.LENGTH_SHORT).show()
+        val request = AuthorizationRequest.builder()
+            .setRequestedScopes(GOOGLE_OAUTH_SCOPES.map { Scope(it) })
+            .build()
+        Identity.getAuthorizationClient(this)
+            .authorize(request)
+            .addOnSuccessListener { result ->
+                val pendingIntent = result.pendingIntent
+                if (result.hasResolution() && pendingIntent != null) {
+                    try {
+                        startIntentSenderForResult(
+                            pendingIntent.intentSender, GOOGLE_AUTH_REQUEST_CODE,
+                            null, 0, 0, 0
+                        )
+                    } catch (_: Exception) {
+                        googleAuthFailed()
+                    }
+                } else {
+                    connectGoogleWithToken(result.accessToken.orEmpty())
+                }
+            }
+            .addOnFailureListener { googleAuthFailed() }
+    }
+
+    @Deprecated("Activity result for Google authorization resolution")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != GOOGLE_AUTH_REQUEST_CODE) return
+        val token = try {
+            Identity.getAuthorizationClient(this)
+                .getAuthorizationResultFromIntent(data).accessToken.orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+        connectGoogleWithToken(token)
+    }
+
+    private fun connectGoogleWithToken(accessToken: String) {
+        if (accessToken.isBlank()) {
+            googleAuthFailed()
+            return
+        }
+        worker.execute {
+            val result = remoteClient.probe(GOOGLE_MCP_GMAIL_URL, accessToken)
+            runOnUiThread {
+                if (isDestroyed || isFinishing) return@runOnUiThread
+                if (result.ok && result.toolNames.isNotEmpty()) {
+                    McpSessionStore.ensureCache(McpOnDemandCache.get(this@McpHubActivity))
+                        .put(
+                            "manifest", McpConnectorPreset.GOOGLE_WORKSPACE.name,
+                            result.toolNames.joinToString("\n")
+                        )
+                    McpSessionStore.putConnector(
+                        McpConnectorState(
+                            preset = McpConnectorPreset.GOOGLE_WORKSPACE,
+                            url = GOOGLE_MCP_GMAIL_URL,
+                            token = accessToken,
+                            connected = true,
+                            toolCount = result.toolNames.size
+                        )
+                    )
+                } else {
+                    googleAuthFailed()
+                }
+                render()
+            }
+        }
+    }
+
+    private fun googleAuthFailed() {
+        Toast.makeText(this, R.string.mcp_oauth_failed, Toast.LENGTH_LONG).show()
+        McpSessionStore.putConnector(
+            McpConnectorState(
+                preset = McpConnectorPreset.GOOGLE_WORKSPACE,
+                url = GOOGLE_MCP_GMAIL_URL,
+                connected = false,
+                lastError = true
+            )
+        )
+        render()
     }
 
     override fun onStart() {
@@ -1403,6 +1497,7 @@ class McpHubActivity : PipSettingsPage() {
             ) { _, _ ->
                 when {
                     preset == McpConnectorPreset.NOTION -> startNotionOAuth()
+                    preset == McpConnectorPreset.GOOGLE_WORKSPACE -> startGoogleOAuth()
                     availability == McpPresetAvailability.OFFLINE_READY ->
                         connectOfflinePreset(preset)
                     else -> {

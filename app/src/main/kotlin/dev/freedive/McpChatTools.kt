@@ -338,7 +338,9 @@ internal val presetToolAllowlist: Map<McpConnectorPreset, List<String>> = mapOf(
     McpConnectorPreset.EXA to listOf("web_search_exa", "web_fetch_exa"),
     McpConnectorPreset.TAVILY to listOf("tavily-search", "tavily-extract", "tavily_search", "tavily_extract"),
     // Notion read-only search only; page writes never run automatically.
-    McpConnectorPreset.NOTION to listOf("notion-search", "notion-ai-search")
+    McpConnectorPreset.NOTION to listOf("notion-search", "notion-ai-search"),
+    // Google Workspace read-only search only; send/modify/delete never auto-run.
+    McpConnectorPreset.GOOGLE_WORKSPACE to listOf("search_threads", "search_files", "list_events", "search_events")
 )
 
 internal fun extractLibraryName(goal: String): String {

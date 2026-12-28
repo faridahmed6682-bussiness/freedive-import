@@ -93,6 +93,7 @@ dependencies {
     implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("com.squareup.okhttp3:okhttp:5.3.2")
     implementation("androidx.webkit:webkit:1.12.1")
+    implementation("com.google.android.gms:play-services-auth:21.4.0")
     implementation("io.github.webrtc-sdk:android:150.7871.10")
     implementation("io.modelcontextprotocol:kotlin-sdk-server:0.7.7")
     implementation("io.ktor:ktor-server-core:3.2.3")
