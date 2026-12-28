@@ -415,9 +415,10 @@ internal class LocalMcpServer(
             "memory_save" -> {
                 val key = args.optString("key")
                 val note = args.optString("note")
+                val savedKey = key.trim().lowercase().take(64)
                 if (!memory.save(key, note)) return errorResponse(id, -32602, "memory_rejected_or_invalid")
-                approvalQueue?.recordActivity("memory_save", "Saved note key=${key.take(32)}")
-                JSONObject().put("saved", true).put("key", key.trim().lowercase())
+                approvalQueue?.recordActivity("memory_save", "Saved note key=${savedKey.take(32)}")
+                JSONObject().put("saved", true).put("key", savedKey)
             }
             "memory_recall" -> {
                 val query = args.optString("query")
@@ -507,7 +508,16 @@ internal class LoopbackMcpHost(
                 } catch (_: SocketException) {
                     break
                 }
-                worker.execute { handleConnection(client) }
+                worker.execute {
+                    try {
+                        handleConnection(client)
+                    } catch (_: Exception) {
+                        try {
+                            client.close()
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
             }
         }, "freedive-local-mcp").apply {
             isDaemon = true

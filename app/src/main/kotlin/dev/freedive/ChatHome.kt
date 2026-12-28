@@ -48,7 +48,8 @@ internal class ChatHome(
     private val host: Activity,
     private val changeMode: (ChatMode) -> Unit,
     private val switch: (String?, Boolean) -> Unit,
-    private val stop: () -> Unit
+    private val stop: () -> Unit,
+    private val openRepo: () -> Unit = {}
 ) {
     private val ui = ControlViews(host)
     private val modes = ChatModes(ui, changeMode)
@@ -70,6 +71,7 @@ internal class ChatHome(
     private val expanded = mutableSetOf<Long>()
     private lateinit var portrait: PipPortrait
     private lateinit var handle: ImageButton
+    private lateinit var repoChip: Button
     private var drawer: Dialog? = null
     private var empty = true
     private var typing = false
@@ -154,11 +156,29 @@ internal class ChatHome(
                 })
             }
             val latest = Runnable { follow() }
+            repoChip = button(R.string.mcp_github_chip_connect, R.id.chat_repo_chip, card).apply {
+                minHeight = dp(48)
+                textSize = 13f
+                isSingleLine = true
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(mint)
+                background = ripple(card, 20).also {
+                    (it.getDrawable(0) as? android.graphics.drawable.GradientDrawable)?.setStroke(dp(1), stroke)
+                }
+                setPadding(dp(14), dp(6), dp(14), dp(6))
+                visibility = View.GONE
+                setOnClickListener { openRepo() }
+            }
             column().apply {
                 setBackgroundColor(ink)
                 setPadding(margin, dp(6), margin, dp(1))
                 post { requestApplyInsets() }
                 line(header, 0)
+                addView(repoChip, fit().apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    topMargin = dp(2)
+                    bottomMargin = dp(2)
+                })
                 addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
                 addView(closeDisplay, fit().apply { gravity = Gravity.CENTER_HORIZONTAL })
                 line(modes, 2)
@@ -204,6 +224,14 @@ internal class ChatHome(
         closeDisplay.isVisible = !typing && host.hasPipPreview
         closeDisplay.setText(if (ChatTasks.active && mode == ChatMode.BACKGROUND)
             R.string.pip_display_end else R.string.pip_display_close)
+        val bound = ChatTasks.currentRepo()
+        val showRepoChip = mode == ChatMode.TEXT && !typing && (bound != null || McpSessionStore.github.connected)
+        repoChip.isVisible = showRepoChip
+        if (showRepoChip) {
+            repoChip.text = if (bound != null) "● ${bound.ownerRepo} · ${bound.branch}"
+            else host.getString(R.string.mcp_github_chip_connect)
+            repoChip.setTextColor(if (bound != null) mint else muted)
+        }
         val toggle = intro.findViewById<Button>(R.id.control_toggle)
         handle.contentDescription = toggle.text
         handle.setImageDrawable(toggle.compoundDrawablesRelative.first()?.constantState?.newDrawable())

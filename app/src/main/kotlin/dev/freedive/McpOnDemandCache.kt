@@ -2,6 +2,9 @@ package dev.freedive
 
 import android.content.Context
 import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
@@ -64,8 +67,17 @@ internal class McpOnDemandCache(
         val temp = File(dir, "${file.name}.tmp")
         val written = try {
             temp.writeBytes(envBytes)
-            if (file.exists()) file.delete()
-            temp.renameTo(file)
+            try {
+                Files.move(
+                    temp.toPath(),
+                    file.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(temp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+            true
         } catch (_: Exception) {
             temp.delete()
             false
@@ -89,18 +101,20 @@ internal class McpOnDemandCache(
         val prefix = safeNamespace(namespace) + "_"
         val files = dir.listFiles { f -> f.isFile && f.name.startsWith(prefix) && f.name.endsWith(".json") }
             ?: return emptyList()
+        val skewLimit = now + TimeUnit.MINUTES.toMillis(5)
         return files
-            .sortedByDescending { it.lastModified() }
-            .take(limit.coerceIn(1, maxEntries))
             .mapNotNull { file ->
                 val env = readEnvelope(file) ?: return@mapNotNull null
-                if (now - env.createdAtMs >= ttlMs) {
+                if (now - env.createdAtMs >= ttlMs || env.createdAtMs > skewLimit) {
                     file.delete()
                     null
                 } else {
-                    env.payload
+                    env
                 }
             }
+            .sortedByDescending { it.createdAtMs }
+            .take(limit.coerceIn(1, maxEntries))
+            .map { it.payload }
     }
 
     fun pruneExpired(): McpCacheStats = synchronized(lock) {

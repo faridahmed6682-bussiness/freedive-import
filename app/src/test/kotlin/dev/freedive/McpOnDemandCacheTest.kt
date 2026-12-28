@@ -75,11 +75,20 @@ class McpOnDemandCacheTest {
 
             assertFalse(mem.save("bank_pin", "123456"))
             assertFalse(mem.save("my_token", "password is secret"))
+            assertFalse(mem.save("prefs", "sk-1234567890abcdefghij"))
+            assertFalse(mem.save("note_a", "ghu_1234567890abcdefghij12345"))
+            assertFalse(mem.save("note_b", "AIzaSyAbCdEfGhIjKlMnOpQrStUvWx"))
             assertTrue(mem.save("preferred_lang", "Bengali and English"))
+            assertTrue(mem.save("preferred_lang", "Bengali, English"))
+            now += 10_000L
+            assertTrue(mem.save("timezone", "Asia/Dhaka"))
+            assertEquals("timezone", mem.recall("").first().first)
             assertEquals(1, mem.recall("bengali").size)
+            assertEquals("Bengali, English", mem.recall("bengali").first().second)
 
             now += MCP_CACHE_TTL_MS
             assertTrue(mem.recall("bengali").isEmpty())
+            assertTrue(mem.recall("dhaka").isEmpty())
         } finally {
             dir.deleteRecursively()
         }

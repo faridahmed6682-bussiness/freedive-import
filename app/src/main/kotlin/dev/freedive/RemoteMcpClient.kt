@@ -3,6 +3,7 @@ package dev.freedive
 import java.net.URI
 import java.net.URISyntaxException
 import java.util.concurrent.TimeUnit
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -443,6 +444,194 @@ internal class GitHubSyncClient(
         } catch (_: Exception) {
             false
         }
+    }
+
+    fun createRepository(
+        token: String,
+        name: String,
+        description: String = "",
+        isPrivate: Boolean = true,
+        autoInit: Boolean = true
+    ): GitHubRepoCreated? {
+        val cleanToken = token.trim()
+        val cleanName = name.trim()
+        val cleanDesc = description.trim().take(MAX_GITHUB_REPO_DESC_CHARS)
+        if (cleanToken.isEmpty() || !isValidNewRepoName(cleanName)) return null
+        return try {
+            val payload = JSONObject()
+                .put("name", cleanName)
+                .put("private", isPrivate)
+                .put("auto_init", autoInit)
+                .apply { if (cleanDesc.isNotEmpty()) put("description", cleanDesc) }
+            val req = Request.Builder()
+                .url("$GITHUB_API_BASE/user/repos")
+                .header("Accept", "application/vnd.github+json")
+                .header("Authorization", "Bearer $cleanToken")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { res ->
+                if (res.code !in 200..299) return@use null
+                val bytes = res.body.byteStream().boundedBytes(GITHUB_MAX_BYTES) ?: return@use null
+                val json = JSONObject(bytes.decodeToString(throwOnInvalidSequence = true))
+                val full = json.optString("full_name")
+                val defaultBranch = json.optString("default_branch").ifBlank { "main" }
+                val htmlUrl = json.optString("html_url")
+                if (!isValidGitHubRepo(full) || !htmlUrl.startsWith("https://github.com/")) return@use null
+                GitHubRepoCreated(full, defaultBranch, json.optBoolean("private", isPrivate), htmlUrl)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun listRepoFiles(token: String, ownerRepo: String, branch: String, path: String = ""): List<String> {
+        val cleanRepo = ownerRepo.trim()
+        val cleanBranch = branch.trim()
+        val cleanPath = path.trim()
+        if (!isValidGitHubRepo(cleanRepo) || !isValidGitHubBranch(cleanBranch)) return emptyList()
+        if (cleanPath.isNotEmpty() && !isValidGitHubFilePath(cleanPath)) return emptyList()
+        val url = contentsUrl(cleanRepo, cleanPath, cleanBranch) ?: return emptyList()
+        val arr = getJsonArray(url, token) ?: return emptyList()
+        val entries = mutableListOf<String>()
+        for (i in 0 until minOf(arr.length(), 40)) {
+            val item = arr.optJSONObject(i) ?: continue
+            val itemPath = item.optString("path").takeIf { it.isNotBlank() } ?: continue
+            val type = item.optString("type")
+            entries.add(if (type == "dir") "$itemPath/" else itemPath)
+        }
+        return entries
+    }
+
+    fun readRepoFile(token: String, ownerRepo: String, branch: String, path: String): GitHubFileContent? {
+        val cleanRepo = ownerRepo.trim()
+        val cleanBranch = branch.trim()
+        val cleanPath = path.trim()
+        if (!isValidGitHubRepo(cleanRepo) || !isValidGitHubBranch(cleanBranch) || !isValidGitHubFilePath(cleanPath)) {
+            return null
+        }
+        val url = contentsUrl(cleanRepo, cleanPath, cleanBranch) ?: return null
+        val json = getJson(url, token) ?: return null
+        if (json.optString("type") != "file") return null
+        val sha = json.optString("sha").takeIf { it.isNotBlank() } ?: return null
+        val encoded = json.optString("content")
+        val decoded = if (json.optString("encoding") == "base64") decodeBase64Utf8(encoded) else null
+        return decoded?.let { GitHubFileContent(cleanPath, sha, it) }
+    }
+
+    fun pushFile(
+        token: String,
+        ownerRepo: String,
+        branch: String,
+        path: String,
+        content: String,
+        commitMessage: String
+    ): GitHubWriteResult {
+        val cleanToken = token.trim()
+        val cleanRepo = ownerRepo.trim()
+        val cleanBranch = branch.trim()
+        val cleanPath = path.trim()
+        val cleanMsg = commitMessage.trim()
+        if (cleanToken.isEmpty()) return GitHubWriteResult.Error("missing_token")
+        if (!isValidGitHubRepo(cleanRepo) || !isValidGitHubBranch(cleanBranch)) return GitHubWriteResult.Error("invalid_repo")
+        if (!isValidGitHubFilePath(cleanPath)) return GitHubWriteResult.Error("invalid_path")
+        if (cleanMsg.isBlank() || cleanMsg.length > 160) return GitHubWriteResult.Error("invalid_message")
+        if (content.toByteArray(Charsets.UTF_8).size > MAX_GITHUB_PUSH_BYTES) return GitHubWriteResult.Error("content_too_large")
+        if (containsGitHubSecretLeak(content)) return GitHubWriteResult.Error("secret_detected")
+        val url = contentsUrl(cleanRepo, cleanPath, null) ?: return GitHubWriteResult.Error("invalid_url")
+        val existingSha = contentsUrl(cleanRepo, cleanPath, cleanBranch)?.let { getJson(it, cleanToken)?.optString("sha")?.takeIf { s -> s.isNotBlank() } }
+        return try {
+            val payload = JSONObject()
+                .put("message", cleanMsg)
+                .put("content", encodeBase64Utf8(content))
+                .put("branch", cleanBranch)
+                .apply { existingSha?.let { put("sha", it) } }
+            val req = Request.Builder()
+                .url(url)
+                .header("Accept", "application/vnd.github+json")
+                .header("Authorization", "Bearer $cleanToken")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .put(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { res ->
+                if (res.code !in 200..299) return@use GitHubWriteResult.Error("http_${res.code}")
+                val bytes = res.body.byteStream().boundedBytes(GITHUB_MAX_BYTES)
+                val sha = bytes?.let {
+                    runCatching {
+                        JSONObject(it.decodeToString(throwOnInvalidSequence = true))
+                            .optJSONObject("commit")?.optString("sha")?.take(7)
+                    }.getOrNull()
+                }.orEmpty()
+                GitHubWriteResult.Ok(cleanPath, sha, deleted = false)
+            }
+        } catch (_: Exception) {
+            GitHubWriteResult.Error("network")
+        }
+    }
+
+    fun deleteFile(
+        token: String,
+        ownerRepo: String,
+        branch: String,
+        path: String,
+        commitMessage: String
+    ): GitHubWriteResult {
+        val cleanToken = token.trim()
+        val cleanRepo = ownerRepo.trim()
+        val cleanBranch = branch.trim()
+        val cleanPath = path.trim()
+        val cleanMsg = commitMessage.trim()
+        if (cleanToken.isEmpty()) return GitHubWriteResult.Error("missing_token")
+        if (!isValidGitHubRepo(cleanRepo) || !isValidGitHubBranch(cleanBranch)) return GitHubWriteResult.Error("invalid_repo")
+        if (!isValidGitHubFilePath(cleanPath)) return GitHubWriteResult.Error("invalid_path")
+        if (cleanMsg.isBlank() || cleanMsg.length > 160) return GitHubWriteResult.Error("invalid_message")
+        val getUrl = contentsUrl(cleanRepo, cleanPath, cleanBranch) ?: return GitHubWriteResult.Error("invalid_url")
+        val existingSha = getJson(getUrl, cleanToken)?.optString("sha")?.takeIf { it.isNotBlank() }
+            ?: return GitHubWriteResult.Error("file_not_found")
+        val url = contentsUrl(cleanRepo, cleanPath, null) ?: return GitHubWriteResult.Error("invalid_url")
+        return try {
+            val payload = JSONObject()
+                .put("message", cleanMsg)
+                .put("sha", existingSha)
+                .put("branch", cleanBranch)
+            val req = Request.Builder()
+                .url(url)
+                .header("Accept", "application/vnd.github+json")
+                .header("Authorization", "Bearer $cleanToken")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .delete(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { res ->
+                if (res.code !in 200..299) return@use GitHubWriteResult.Error("http_${res.code}")
+                val bytes = res.body.byteStream().boundedBytes(GITHUB_MAX_BYTES)
+                val sha = bytes?.let {
+                    runCatching {
+                        JSONObject(it.decodeToString(throwOnInvalidSequence = true))
+                            .optJSONObject("commit")?.optString("sha")?.take(7)
+                    }.getOrNull()
+                }.orEmpty()
+                GitHubWriteResult.Ok(cleanPath, sha, deleted = true)
+            }
+        } catch (_: Exception) {
+            GitHubWriteResult.Error("network")
+        }
+    }
+
+    private fun contentsUrl(ownerRepo: String, path: String, ref: String?): String? = try {
+        val (owner, repo) = ownerRepo.split('/', limit = 2)
+        val builder = "$GITHUB_API_BASE/repos".toHttpUrl().newBuilder()
+            .addPathSegment(owner)
+            .addPathSegment(repo)
+            .addPathSegment("contents")
+        if (path.isNotEmpty()) {
+            for (segment in path.split('/')) {
+                builder.addPathSegment(segment)
+            }
+        }
+        if (!ref.isNullOrBlank()) builder.addQueryParameter("ref", ref)
+        builder.build().toString()
+    } catch (_: Exception) {
+        null
     }
 
     private fun getJsonArray(url: String, token: String): JSONArray? = try {

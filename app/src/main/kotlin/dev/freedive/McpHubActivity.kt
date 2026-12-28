@@ -17,6 +17,7 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
@@ -55,6 +56,7 @@ class McpHubActivity : PipSettingsPage() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        ChatTasks.connect(this)
         McpSessionStore.ensureCache(McpOnDemandCache.get(this))
         render()
     }
@@ -289,6 +291,47 @@ class McpHubActivity : PipSettingsPage() {
             })
         }
         line(repoCard, 6)
+
+        val bound = ChatTasks.currentRepo()
+        val chatRepoCard = column().apply {
+            background = shape(card, 16).apply { setStroke(dp(1), if (bound != null) mint else stroke) }
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            line(label(size = 13, color = if (bound != null) mint else muted).apply {
+                text = if (bound != null) getString(R.string.mcp_github_chat_bound, bound.ownerRepo, bound.branch)
+                else getString(R.string.mcp_github_chat_unbound)
+            }, 0)
+            val canBindSelected = isValidGitHubRepo(gh.ownerRepo) &&
+                (bound == null || !bound.allowsRepo(gh.ownerRepo) || bound.branch != gh.branch)
+            if (canBindSelected) {
+                line(button(R.string.mcp_github_chat_bind, color = ink).apply {
+                    setTextColor(mint)
+                    textSize = 13f
+                    setOnClickListener {
+                        ChatTasks.bindRepo(ChatRepoBinding(gh.ownerRepo, gh.branch))
+                        render()
+                    }
+                }, 8)
+            }
+            if (bound != null) {
+                line(button(R.string.mcp_github_chat_unbind, color = Color.TRANSPARENT).apply {
+                    setTextColor(rose)
+                    textSize = 13f
+                    setOnClickListener {
+                        ChatTasks.unbindRepo()
+                        render()
+                    }
+                }, 4)
+            }
+        }
+        line(chatRepoCard, 8)
+
+        if (gh.connected) {
+            line(button(R.string.mcp_github_create_repo, R.id.mcp_github_create_repo, card).apply {
+                setTextColor(mint)
+                isEnabled = !busy
+                setOnClickListener { openCreateRepoDialog() }
+            }, 8)
+        }
 
         val syncHeader = LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -1007,6 +1050,95 @@ class McpHubActivity : PipSettingsPage() {
                 )
                 render()
                 if (current.connected) refreshGitHubStatus()
+            }
+            .show()
+    }
+
+    private fun openCreateRepoDialog(): Unit = with(ui) {
+        val current = McpSessionStore.github
+        if (!current.connected) return
+        val nameInput = field(R.string.mcp_github_create_name_hint, View.generateViewId())
+        val descInput = field(R.string.mcp_github_create_desc_hint, View.generateViewId())
+        val privateCheck = CheckBox(this@McpHubActivity).apply {
+            setText(R.string.mcp_github_create_private)
+            setTextColor(primaryText)
+            isChecked = true
+            minHeight = dp(48)
+        }
+        val readmeCheck = CheckBox(this@McpHubActivity).apply {
+            setText(R.string.mcp_github_create_readme)
+            setTextColor(primaryText)
+            isChecked = true
+            minHeight = dp(48)
+        }
+        val bindCheck = CheckBox(this@McpHubActivity).apply {
+            setText(R.string.mcp_github_create_bind)
+            setTextColor(primaryText)
+            isChecked = true
+            minHeight = dp(48)
+        }
+        val box = column().apply {
+            setPadding(dp(20), dp(10), dp(20), 0)
+            line(nameInput, 0)
+            line(descInput, 8)
+            line(privateCheck, 8)
+            line(readmeCheck, 2)
+            line(bindCheck, 2)
+        }
+        AlertDialog.Builder(this@McpHubActivity)
+            .setTitle(R.string.mcp_github_create_repo)
+            .setView(box)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.mcp_github_create_action) { _, _ ->
+                val name = nameInput.text.toString().trim()
+                val desc = descInput.text.toString().trim()
+                val isPrivate = privateCheck.isChecked
+                val autoInit = readmeCheck.isChecked
+                val bindNow = bindCheck.isChecked
+                if (!isValidNewRepoName(name)) {
+                    Toast.makeText(this@McpHubActivity, R.string.mcp_github_bad_repo_name, Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                busy = true
+                render()
+                Toast.makeText(this@McpHubActivity, R.string.mcp_github_creating_repo, Toast.LENGTH_SHORT).show()
+                worker.execute {
+                    val created = githubClient.createRepository(current.token, name, desc, isPrivate, autoInit)
+                    runOnUiThread {
+                        busy = false
+                        if (isDestroyed || isFinishing) return@runOnUiThread
+                        if (McpSessionStore.github.token != current.token || !McpSessionStore.github.connected) {
+                            render()
+                            return@runOnUiThread
+                        }
+                        if (created == null) {
+                            Toast.makeText(this@McpHubActivity, R.string.mcp_github_create_failed, Toast.LENGTH_LONG).show()
+                            render()
+                            return@runOnUiThread
+                        }
+                        val updatedRepos = (listOf(created.fullName) + current.accessibleRepos).distinct()
+                        McpSessionStore.github = GitHubSessionState(
+                            username = current.username,
+                            token = current.token,
+                            ownerRepo = created.fullName,
+                            branch = created.defaultBranch,
+                            workflowFile = current.workflowFile,
+                            authLabel = current.authLabel,
+                            accessibleRepos = updatedRepos
+                        )
+                        if (bindNow) {
+                            ChatTasks.bindRepo(ChatRepoBinding(created.fullName, created.defaultBranch))
+                        }
+                        McpSessionStore.approvalQueue.recordActivity("github_create_repo", "Created ${created.fullName}")
+                        Toast.makeText(
+                            this@McpHubActivity,
+                            getString(R.string.mcp_github_created_repo, created.fullName),
+                            Toast.LENGTH_LONG
+                        ).show()
+                        render()
+                        refreshGitHubStatus()
+                    }
+                }
             }
             .show()
     }

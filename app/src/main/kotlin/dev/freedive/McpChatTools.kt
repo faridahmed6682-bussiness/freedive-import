@@ -106,6 +106,7 @@ internal class McpMemoryStore(private val cache: McpOnDemandCache? = null) {
         val note = rawNote.trim().take(MAX_MEMORY_NOTE_CHARS)
         if (key.isEmpty() || note.isEmpty()) return false
         if (privateControl(key) || privateControl(note)) return false
+        if (containsGitHubSecretLeak(key) || containsGitHubSecretLeak(note)) return false
         if (cache != null) {
             val payload = JSONObject().put("key", key).put("note", note).toString()
             return cache.put("mem", key, payload)
@@ -333,10 +334,14 @@ internal object McpChatContextRunner {
         memory: McpMemoryStore = McpSessionStore.memoryStore,
         thinking: SequentialThinkingTrace = McpSessionStore.thinkingTrace,
         fetcher: SafeWebFetchClient = McpSessionStore.fetchClient,
-        connectedPresets: Set<McpConnectorPreset> = McpSessionStore.connectedPresetSet()
+        connectedPresets: Set<McpConnectorPreset> = McpSessionStore.connectedPresetSet(),
+        boundRepo: ChatRepoBinding? = null,
+        githubClient: GitHubSyncClient? = null
     ): JSONObject? {
         val (tools, presets) = selectOnDemandMcpTools(goal, connectedPresets)
-        if (tools.isEmpty() && presets.isEmpty()) return null
+        val checkBoundRepo = boundRepo != null && boundRepo.isValid &&
+            McpSessionStore.github.connected && isGitHubRepoQuestion(goal)
+        if (tools.isEmpty() && presets.isEmpty() && !checkBoundRepo) return null
 
         val ctx = JSONObject()
         val queue = McpSessionStore.approvalQueue
@@ -414,7 +419,10 @@ internal object McpChatContextRunner {
             val remoteResults = JSONArray()
             if (McpConnectorPreset.GITHUB in presets) {
                 val gh = McpSessionStore.github
-                if (gh.connected && gh.snapshot != null) {
+                val allowedRepo = boundRepo?.ownerRepo
+                if (gh.connected && gh.snapshot != null &&
+                    (allowedRepo == null || gh.ownerRepo.equals(allowedRepo, ignoreCase = true))
+                ) {
                     val snap = gh.snapshot
                     remoteResults.put(
                         JSONObject()
@@ -462,6 +470,29 @@ internal object McpChatContextRunner {
                 }
             }
             if (remoteResults.length() > 0) ctx.put("remoteResults", remoteResults)
+        }
+
+        if (checkBoundRepo && boundRepo != null && githubClient != null) {
+            val ghToken = McpSessionStore.github.token
+            val repoObj = JSONObject()
+                .put("ownerRepo", boundRepo.ownerRepo)
+                .put("branch", boundRepo.branch)
+            val files = githubClient.listRepoFiles(ghToken, boundRepo.ownerRepo, boundRepo.branch)
+            if (files.isNotEmpty()) {
+                repoObj.put("files", JSONArray(files))
+            }
+            extractRepoPathCandidate(goal)?.let { path ->
+                githubClient.readRepoFile(ghToken, boundRepo.ownerRepo, boundRepo.branch, path)?.let { file ->
+                    repoObj.put(
+                        "file",
+                        JSONObject()
+                            .put("path", file.path)
+                            .put("content", file.content.take(MAX_GITHUB_READ_CHARS))
+                    )
+                }
+            }
+            ctx.put("githubRepo", repoObj)
+            queue.recordActivity("chat_github_read", "Read ${boundRepo.ownerRepo} (${boundRepo.branch})")
         }
 
         return if (ctx.length() > 0) ctx else null

@@ -39,6 +39,14 @@ internal sealed interface AgentAction {
     data object Inspect : AgentAction
     data class Group(val id: Int) : AgentAction
     data class Blocked(val reason: BlockReason? = null) : AgentAction
+    // Parsed strictly in Text Chat (chatOnly = true) and always gated by explicit user approval.
+    data class GitHubWrite(
+        val repo: String,
+        val path: String,
+        val message: String,
+        val content: String? = null,
+        val delete: Boolean = false
+    ) : AgentAction
 }
 
 // Model reports are hints. Only Android can establish a recovery condition.
@@ -90,6 +98,30 @@ internal fun parseAgentReply(
     if ("\"tool\"" in content) {
         val objectValue = checkedObject(content)
         if (objectValue.has("tool")) return PlannerResult(usage = usage, pip = parsePipProposal(objectValue))
+    }
+    if (chatOnly && ("\"githubPush\"" in content || "\"githubDelete\"" in content)) {
+        val obj = checkedObject(content)
+        val hasPush = obj.has("githubPush")
+        val hasDelete = obj.has("githubDelete")
+        if (hasPush || hasDelete) {
+            require(obj.length() == 1 && (hasPush xor hasDelete))
+            val spec = obj.getJSONObject(if (hasPush) "githubPush" else "githubDelete")
+            val repo = spec.getString("repo").trim()
+            val path = spec.getString("path").trim()
+            val message = spec.getString("message").trim()
+            require(isValidGitHubRepo(repo) && isValidGitHubFilePath(path))
+            require(message.isNotBlank() && message.length <= 160 && message.replace('\n', ' ').isVisibleValue(160))
+            val action = if (hasPush) {
+                require(spec.length() == 4 && spec.has("content"))
+                val fileContent = spec.getString("content")
+                require(fileContent.toByteArray(Charsets.UTF_8).size <= MAX_GITHUB_PUSH_BYTES)
+                AgentAction.GitHubWrite(repo, path, message, content = fileContent, delete = false)
+            } else {
+                require(spec.length() == 3)
+                AgentAction.GitHubWrite(repo, path, message, content = null, delete = true)
+            }
+            return PlannerResult(usage = usage, action = action)
+        }
     }
     return strictReader(content).use { reader ->
         reader.beginObject()

@@ -10,6 +10,8 @@
     <item type="id" name="mcp_github_refresh" />
     <item type="id" name="mcp_github_open" />
     <item type="id" name="mcp_github_run_ci" />
+    <item type="id" name="mcp_github_create_repo" />
+    <item type="id" name="chat_repo_chip" />
     <item type="id" name="mcp_local_toggle" />
     <item type="id" name="mcp_local_check" />
     <item type="id" name="mcp_skill_search" />
@@ -71,6 +73,35 @@
     <string name="mcp_github_pick_repo">Choose a repository</string>
     <string name="mcp_github_no_repos">No repositories found yet. Install Nexus Agent 6682 on your repos first.</string>
     <string name="mcp_github_enter_manual">Enter manually</string>
+    <string name="mcp_github_create_repo">Create new repository</string>
+    <string name="mcp_github_create_name_hint">Repository name (for example: my-app)</string>
+    <string name="mcp_github_create_desc_hint">Short description (optional)</string>
+    <string name="mcp_github_create_private">Private repository</string>
+    <string name="mcp_github_create_readme">Initialize with README</string>
+    <string name="mcp_github_create_bind">Connect to current chat</string>
+    <string name="mcp_github_create_action">Create</string>
+    <string name="mcp_github_creating_repo">Creating repository…</string>
+    <string name="mcp_github_created_repo">Created %1$s</string>
+    <string name="mcp_github_create_failed">Could not create repository. Check token scope (repo write / Administration).</string>
+    <string name="mcp_github_bad_repo_name">Use only letters, numbers, dots, dashes, or underscores.</string>
+    <string name="mcp_github_chat_bind">Connect repo to current chat</string>
+    <string name="mcp_github_chat_bound">This chat is locked to %1$s (%2$s)</string>
+    <string name="mcp_github_chat_unbound">No repo connected to this chat</string>
+    <string name="mcp_github_chat_unbind">Disconnect from this chat</string>
+    <string name="mcp_github_chat_open_hub">Open MCP Hub / Create repo</string>
+    <string name="mcp_github_chat_bind_prompt">Connect a repository to this chat only. Actions will never run outside it.</string>
+    <string name="mcp_github_push_title">Approve GitHub push</string>
+    <string name="mcp_github_delete_title">Approve GitHub delete</string>
+    <string name="mcp_github_push_confirm">Repo: %1$s (%2$s)\nPath: %3$s\nCommit: %4$s\n\nPreview:\n%5$s</string>
+    <string name="mcp_github_delete_confirm">Repo: %1$s (%2$s)\nPath: %3$s\nCommit: %4$s\n\nThis will delete this file from the branch.</string>
+    <string name="mcp_github_approve_push">Push file</string>
+    <string name="mcp_github_approve_delete">Delete file</string>
+    <string name="mcp_github_push_done">Pushed %1$s to %2$s (%3$s)%4$s</string>
+    <string name="mcp_github_delete_done">Deleted %1$s from %2$s (%3$s)%4$s</string>
+    <string name="mcp_github_action_failed">GitHub rejected the change (%1$s).</string>
+    <string name="mcp_github_action_refused">Blocked: %1$s</string>
+    <string name="mcp_github_action_working">Updating GitHub…</string>
+    <string name="mcp_github_chip_connect">Connect GitHub repo</string>
 
     <string name="mcp_integrations_note">Optional remote MCP servers stay off until you connect them. Tokens stay in memory only.</string>
     <string name="mcp_connector_github_desc">Inspect repos, commits, CI runs, and releases</string>
