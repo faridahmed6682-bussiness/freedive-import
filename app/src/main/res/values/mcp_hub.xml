@@ -127,7 +127,11 @@
     <string name="mcp_token_label_required">Your free Tavily API key (required)</string>
     <string name="mcp_connect">Connect</string>
     <string name="mcp_preset_note_ready">Pre-configured by Freedive. Connecting lets chat send your question to this server. No key needed.</string>
-    <string name="mcp_preset_note_key">The server address is pre-configured. Paste your own free API key to connect.</string>
+    <string name="mcp_preset_note_key">The server address is pre-configured. Paste your own free API key to connect. Connecting lets chat send your question to this server.</string>
+    <string name="mcp_preset_note_custom">Connecting lets chat send your question to this server.</string>
+    <string name="mcp_preset_note_shizuku">Local bridge on this phone (127.0.0.1:8787). Start it in Termux first, then connect.</string>
+    <string name="mcp_state_unavailable_card">Unavailable card-free · no hosted server</string>
+    <string name="mcp_state_reconnect">Saved · tap to reconnect</string>
     <string name="mcp_preset_note_oauth">This service only allows OAuth sign-in, which Freedive does not support yet. It cannot connect today.</string>
     <string name="mcp_preset_note_local">This tool has no hosted server; it only runs locally (PC/Termux). It cannot connect from here today.</string>
     <string name="mcp_preset_note_brave">Brave has no hosted MCP server and its API key needs a payment card, so it cannot connect card-free.</string>

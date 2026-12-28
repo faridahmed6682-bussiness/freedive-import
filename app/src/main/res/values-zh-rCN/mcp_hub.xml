@@ -110,10 +110,14 @@
     <string name="mcp_token_label_required">你的免费 Tavily API 密钥（必填）</string>
     <string name="mcp_connect">连接</string>
     <string name="mcp_preset_note_ready">已由 Freedive 预先配置。连接后聊天可把你的问题发送到此服务器。无需密钥。</string>
-    <string name="mcp_preset_note_key">服务器地址已预先配置。粘贴你自己的免费 API 密钥即可连接。</string>
+    <string name="mcp_preset_note_key">服务器地址已预先配置。粘贴你自己的免费 API 密钥即可连接。连接后聊天可把你的问题发送到此服务器。</string>
     <string name="mcp_preset_note_oauth">此服务仅支持 OAuth 登录，Freedive 暂不支持，今天无法连接。</string>
     <string name="mcp_preset_note_local">此工具没有托管服务器，只能在本地运行（PC/Termux），今天无法在此连接。</string>
     <string name="mcp_preset_note_brave">Brave 没有托管 MCP 服务器，且 API 密钥需要付款卡，无法免卡连接。</string>
+    <string name="mcp_preset_note_custom">连接后聊天可把你的问题发送到此服务器。</string>
+    <string name="mcp_preset_note_shizuku">本机本地桥（127.0.0.1:8787）。先在 Termux 中启动，再连接。</string>
+    <string name="mcp_state_unavailable_card">免卡不可用 · 无托管服务器</string>
+    <string name="mcp_state_reconnect">已保存 · 点击重新连接</string>
     <string name="mcp_url_label">MCP 服务地址</string>
     <string name="mcp_url_hint">https://…/mcp</string>
     <string name="mcp_token_label">API 密钥或 Bearer 令牌（可选）</string>

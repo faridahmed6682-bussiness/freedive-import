@@ -40,7 +40,7 @@ private val fetchKeywords = Regex(
     RegexOption.IGNORE_CASE
 )
 private val searchKeywords = Regex(
-    """\b(?:search|look up|latest news|current)\b|খুঁজ|সার্চ|খবর|搜索|查找""",
+    """\b(?:search|look up|latest news|current news|web search|search online)\b|খুঁজ|সার্চ|খবর|搜索|查找""",
     RegexOption.IGNORE_CASE
 )
 private val deviceKeywords = Regex(
@@ -66,10 +66,14 @@ internal fun selectOnDemandMcpTools(
         tools.add(OnDemandMcpTool.SEQUENTIAL_THINK)
         tools.add(OnDemandMcpTool.PLAN)
     }
-    if (fetchKeywords.containsMatchIn(clean) || searchKeywords.containsMatchIn(clean)) {
+    val personalSearch = Regex("""\b(?:my|mine)\b.*\b(?:notes?|memory|files?)\b|আমার.*(?:নোট|মেমোরি)""", RegexOption.IGNORE_CASE)
+        .containsMatchIn(clean) &&
+        !Regex("""\b(?:web|online|internet|news)\b|অনলাইন|খবর""", RegexOption.IGNORE_CASE).containsMatchIn(clean)
+    if (fetchKeywords.containsMatchIn(clean) || (searchKeywords.containsMatchIn(clean) && !personalSearch)) {
         if (fetchKeywords.containsMatchIn(clean)) tools.add(OnDemandMcpTool.FETCH_URL)
         // One search preset is enough: keyless Exa first, then Tavily.
-        for (p in listOf(McpConnectorPreset.EXA, McpConnectorPreset.TAVILY, McpConnectorPreset.BRAVE_SEARCH, McpConnectorPreset.OBSCURA)) {
+        // Personal searches (my notes/memory) never leave the phone.
+        if (!personalSearch) for (p in listOf(McpConnectorPreset.EXA, McpConnectorPreset.TAVILY, McpConnectorPreset.BRAVE_SEARCH, McpConnectorPreset.OBSCURA)) {
             if (p in connectedPresets) {
                 presets.add(p)
                 break
@@ -335,8 +339,20 @@ internal val presetToolAllowlist: Map<McpConnectorPreset, List<String>> = mapOf(
     McpConnectorPreset.TAVILY to listOf("tavily-search", "tavily-extract", "tavily_search", "tavily_extract")
 )
 
+internal fun extractLibraryName(goal: String): String {
+    val cleaned = goal.trim()
+        .replace(Regex("""^(?:how (?:to|do i)|please|explain|docs? for|documentation for|কিভাবে|ব্যাখ্যা করো)\s+""", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("""\b(?:in|with|using|for)\b.*$""", RegexOption.IGNORE_CASE), "")
+        .trim(' ', '?', '.')
+    return cleaned.split(Regex("""\s+""")).take(3).joinToString(" ").ifBlank { goal.trim().take(60) }
+}
+
 internal fun selectRemoteTool(preset: McpConnectorPreset, manifestTools: List<String>): String? {
     val allowed = presetToolAllowlist[preset]
+    // query-docs needs a libraryId from resolve-library-id; never call it alone.
+    if (preset == McpConnectorPreset.CONTEXT7) {
+        return "resolve-library-id".takeIf { it in manifestTools }
+    }
     if (allowed != null) return allowed.firstOrNull { it in manifestTools }
     return manifestTools.firstOrNull { isSafeReadOnlyRemoteTool(it) }
 }
@@ -349,7 +365,7 @@ internal fun buildRemoteArguments(preset: McpConnectorPreset, toolName: String, 
         preset == McpConnectorPreset.TAVILY && toolName.startsWith("tavily") && toolName.contains("search") ->
             JSONObject().put("query", query).put("max_results", 5).put("search_depth", "basic")
         preset == McpConnectorPreset.CONTEXT7 && toolName == "resolve-library-id" ->
-            JSONObject().put("query", query).put("libraryName", query)
+            JSONObject().put("query", query).put("libraryName", extractLibraryName(query))
         else -> JSONObject().put("query", query)
     }
 }

@@ -401,6 +401,8 @@ class McpHubActivity : PipSettingsPage() {
             val statusText = when {
                 isGithub && McpSessionStore.github.connected -> "@${McpSessionStore.github.username}"
                 isGithub -> getString(R.string.mcp_state_off)
+                preset == McpConnectorPreset.BRAVE_SEARCH && state == null ->
+                    getString(R.string.mcp_state_unavailable_card)
                 state == null -> when (preset.availability) {
                     McpPresetAvailability.READY_NO_KEY -> getString(R.string.mcp_state_ready)
                     McpPresetAvailability.NEEDS_KEY -> getString(R.string.mcp_state_needs_key)
@@ -408,6 +410,9 @@ class McpHubActivity : PipSettingsPage() {
                     McpPresetAvailability.LOCAL_ONLY -> getString(R.string.mcp_state_local_only)
                     McpPresetAvailability.CUSTOM -> getString(R.string.mcp_state_off)
                 }
+                state.connected && McpSessionStore.ensureCache(McpOnDemandCache.get(this@McpHubActivity))
+                    .get("manifest", preset.name).isNullOrBlank() ->
+                    getString(R.string.mcp_state_reconnect)
                 state.connected -> getString(R.string.mcp_state_connected, state.toolCount)
                 state.lastError -> getString(R.string.mcp_state_failed)
                 else -> getString(R.string.mcp_state_configured)
@@ -1229,6 +1234,8 @@ class McpHubActivity : PipSettingsPage() {
         }
         val noteRes = when {
             preset == McpConnectorPreset.BRAVE_SEARCH -> R.string.mcp_preset_note_brave
+            preset == McpConnectorPreset.SHIZUKU_TERMUX -> R.string.mcp_preset_note_shizuku
+            preset.availability == McpPresetAvailability.CUSTOM -> R.string.mcp_preset_note_custom
             preset.availability == McpPresetAvailability.READY_NO_KEY -> R.string.mcp_preset_note_ready
             preset.availability == McpPresetAvailability.NEEDS_KEY -> R.string.mcp_preset_note_key
             preset.availability == McpPresetAvailability.NEEDS_OAUTH -> R.string.mcp_preset_note_oauth
