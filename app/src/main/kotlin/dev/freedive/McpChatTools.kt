@@ -504,9 +504,16 @@ internal object McpChatContextRunner {
                         ?.toList()
                         .orEmpty()
                     val selectedTool = selectRemoteTool(preset, cachedTools) ?: continue
+                    // Tavily always goes through the server proxy with
+                    // no app-side key, even if an old in-memory state
+                    // still carries a direct URL/token.
+                    val callUrl = if (preset == McpConnectorPreset.TAVILY) {
+                        McpConnectorPreset.TAVILY.defaultUrl
+                    } else state.url
+                    val callToken = if (preset == McpConnectorPreset.TAVILY) "" else state.token
                     var callRes = remoteClient.callTool(
-                        url = state.url,
-                        token = state.token,
+                        url = callUrl,
+                        token = callToken,
                         toolName = selectedTool,
                         arguments = buildRemoteArguments(preset, selectedTool, goal),
                         readOnlyOnly = true,

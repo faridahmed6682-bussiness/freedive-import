@@ -15,6 +15,12 @@ private const val MCP_REMOTE_MAX_BYTES = 256 * 1024
 private const val GITHUB_MAX_BYTES = 128 * 1024
 private const val GITHUB_API_BASE = "https://api.github.com"
 
+// Server-side Tavily MCP proxy (key = TAVILY_API_KEY env on the
+// server). Same origin as the free lanes; pairing header auth.
+internal const val TAVILY_PROXY_URL = "$FREE_ORIGIN/api/free/mcp/tavily"
+
+internal fun isTavilyProxyUrl(url: String): Boolean = url.trim() == TAVILY_PROXY_URL
+
 private val ownerRepoRegex = Regex("""^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$""")
 private val branchRegex = Regex("""^[A-Za-z0-9_./-]{1,128}$""")
 private val workflowFileRegex = Regex("""^[A-Za-z0-9_.-]{1,100}\.ya?ml$""")
@@ -37,7 +43,10 @@ internal enum class McpConnectorPreset(
     ANDROID_SKILLS("Android Skills", R.string.mcp_connector_android_skills_desc, "", "skydoves/android-skills-mcp", McpPresetAvailability.LOCAL_ONLY),
     OBSCURA("Obscura Web Search", R.string.mcp_connector_obscura_desc, "", "h4ckf0r0day/obscura", McpPresetAvailability.LOCAL_ONLY),
     BRAVE_SEARCH("Brave Search", R.string.mcp_connector_brave_desc, "", "", McpPresetAvailability.NEEDS_KEY),
-    TAVILY("Tavily Search", R.string.mcp_connector_tavily_desc, "https://mcp.tavily.com/mcp", "", McpPresetAvailability.NEEDS_KEY),
+    // Tavily goes through the Website Builder server proxy: the API
+    // key is a server env secret there, never in this app, so there
+    // is no key field. The app presents its visitor pairing instead.
+    TAVILY("Tavily Search", R.string.mcp_connector_tavily_desc, TAVILY_PROXY_URL, "", McpPresetAvailability.READY_NO_KEY),
     EXA("Exa Search", R.string.mcp_connector_exa_desc, "https://mcp.exa.ai/mcp", "", McpPresetAvailability.READY_NO_KEY),
     NOTION("Notion", R.string.mcp_connector_notion_desc, "https://mcp.notion.com/mcp", "makenotion/notion-mcp-server", McpPresetAvailability.NEEDS_OAUTH),
     GOOGLE_WORKSPACE("Google Workspace", R.string.mcp_connector_workspace_desc, "", "taylorwilsdon/google_workspace_mcp", McpPresetAvailability.NEEDS_OAUTH),
@@ -241,7 +250,14 @@ internal fun isSafeReadOnlyRemoteTool(toolName: String): Boolean {
 // Speaks Streamable HTTP properly: initialize -> notifications/initialized -> tools/list|call,
 // carrying Mcp-Session-Id and MCP-Protocol-Version on every request after initialize.
 internal class RemoteMcpClient(
-    private val client: OkHttpClient = defaultMcpHttpClient()
+    private val client: OkHttpClient = defaultMcpHttpClient(),
+    // Visitor pairing for the Tavily proxy only. Resolved lazily on
+    // the calling (background) thread; null = no pairing available,
+    // the proxy then answers 401 and the probe fails honestly.
+    private val pairingHeader: (() -> String?)? = null,
+    // Render free tier can take 30-60s to wake; the proxy needs the
+    // free-lane timeout shape, not the 20s remote-MCP one.
+    private val proxyClient: OkHttpClient = defaultMcpHttpClient(proxyTimeouts = true)
 ) {
     private data class RpcReply(val json: JSONObject?, val sessionId: String?, val httpCode: Int, val protocolVersion: String = MCP_PROTOCOL_VERSION)
 
@@ -397,7 +413,13 @@ internal class RemoteMcpClient(
             .header("MCP-Protocol-Version", protocolVersion)
             .apply {
                 if (sessionId != null) header("Mcp-Session-Id", sessionId)
-                if (token.isNotEmpty()) {
+                if (isTavilyProxyUrl(url)) {
+                    // Proxy auth is the visitor pairing; a Tavily key
+                    // must never be sent from the app, so any stored
+                    // token is ignored for this URL.
+                    pairingHeader?.invoke()?.takeIf { it.isNotBlank() }
+                        ?.let { header("x-nexus-pairing", it) }
+                } else if (token.isNotEmpty()) {
                     // Exa expects its key in x-api-key, not Authorization.
                     if (url.contains("mcp.exa.ai")) header("x-api-key", token)
                     else header("Authorization", "Bearer $token")
@@ -405,7 +427,7 @@ internal class RemoteMcpClient(
             }
             .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
-        client.newCall(req).execute().use { res ->
+        (if (isTavilyProxyUrl(url)) proxyClient else client).newCall(req).execute().use { res ->
             val sid = res.header("Mcp-Session-Id") ?: sessionId
             if (res.code !in 200..299) return@use RpcReply(null, sid, res.code)
             val bytes = res.body.byteStream().boundedBytes(MCP_REMOTE_MAX_BYTES)
@@ -749,11 +771,11 @@ internal class GitHubSyncClient(
     }
 }
 
-private fun defaultMcpHttpClient(): OkHttpClient = OkHttpClient.Builder()
-    .connectTimeout(10, TimeUnit.SECONDS)
-    .readTimeout(15, TimeUnit.SECONDS)
+private fun defaultMcpHttpClient(proxyTimeouts: Boolean = false): OkHttpClient = OkHttpClient.Builder()
+    .connectTimeout(if (proxyTimeouts) FREE_CONNECT_TIMEOUT_S else 10, TimeUnit.SECONDS)
+    .readTimeout(if (proxyTimeouts) FREE_READ_TIMEOUT_S else 15, TimeUnit.SECONDS)
     .writeTimeout(10, TimeUnit.SECONDS)
-    .callTimeout(20, TimeUnit.SECONDS)
+    .callTimeout(if (proxyTimeouts) FREE_CALL_TIMEOUT_S else 20, TimeUnit.SECONDS)
     .followRedirects(false)
     .followSslRedirects(false)
     .retryOnConnectionFailure(false)

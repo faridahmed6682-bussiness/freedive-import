@@ -107,7 +107,6 @@
     <string name="mcp_state_needs_oauth">需要 OAuth 登录（暂不支持）</string>
     <string name="mcp_state_local_only">仅本地 · 无托管服务器</string>
     <string name="mcp_state_auth_failed">密钥被拒绝 · 请检查 API 密钥</string>
-    <string name="mcp_token_label_required">你的免费 Tavily API 密钥（必填）</string>
     <string name="mcp_connect">连接</string>
     <string name="mcp_preset_note_ready">已由 Freedive 预先配置。连接后聊天可把你的问题发送到此服务器。无需密钥。</string>
     <string name="mcp_preset_note_key">服务器地址已预先配置。粘贴你自己的免费 API 密钥即可连接。连接后聊天可把你的问题发送到此服务器。</string>

@@ -124,7 +124,6 @@
     <string name="mcp_state_needs_oauth">Needs OAuth sign-in (not supported yet)</string>
     <string name="mcp_state_local_only">Local only · no hosted server</string>
     <string name="mcp_state_auth_failed">Key rejected · check your API key</string>
-    <string name="mcp_token_label_required">Your free Tavily API key (required)</string>
     <string name="mcp_connect">Connect</string>
     <string name="mcp_preset_note_ready">Pre-configured by Freedive. Connecting lets chat send your question to this server. No key needed.</string>
     <string name="mcp_preset_note_key">The server address is pre-configured. Paste your own free API key to connect. Connecting lets chat send your question to this server.</string>

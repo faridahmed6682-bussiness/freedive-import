@@ -469,7 +469,11 @@ class ControlActivity : Activity() {
             request = { activeTurn -> client.next(activeTurn) }
         }
         val appCtx = applicationContext
-        val remoteMcp = if (chat) RemoteMcpClient() else null
+        val remoteMcp = if (chat) RemoteMcpClient(
+            pairingHeader = {
+                runCatching { ensureFreePairing(appCtx).headerValue() }.getOrNull()
+            }
+        ) else null
         pending = stopRequest
         home.render(text)
         updateActions()

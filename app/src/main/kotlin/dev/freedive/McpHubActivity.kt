@@ -39,7 +39,11 @@ class McpHubActivity : PipSettingsPage() {
     private val worker = Executors.newFixedThreadPool(2)
     private val githubClient = GitHubSyncClient()
     private val deviceFlowClient = GitHubDeviceFlowClient()
-    private val remoteClient = RemoteMcpClient()
+    private val remoteClient = RemoteMcpClient(
+        pairingHeader = {
+            runCatching { ensureFreePairing(applicationContext).headerValue() }.getOrNull()
+        }
+    )
     private var currentTab = Tab.GITHUB
     private var showLocalToken = false
     private var skillQuery = ""
@@ -1212,11 +1216,11 @@ class McpHubActivity : PipSettingsPage() {
 
     private fun openConnectorDialog(preset: McpConnectorPreset) = with(ui) {
         val existing = McpSessionStore.connector(preset)
-        // Pre-configured presets need no URL field. Only Tavily (own free key) and
-        // Custom (by definition) show an input; the rest connect or explain honestly.
+        // Pre-configured presets need no URL or key field — Tavily's
+        // key is a server secret behind the proxy. Only Custom (by
+        // definition) shows inputs; the rest connect or explain honestly.
         val showUrl = preset.availability == McpPresetAvailability.CUSTOM
-        val showToken = preset.availability == McpPresetAvailability.CUSTOM ||
-            preset == McpConnectorPreset.TAVILY
+        val showToken = preset.availability == McpPresetAvailability.CUSTOM
         val canConnect = showUrl || preset == McpConnectorPreset.SHIZUKU_TERMUX ||
             (preset.defaultUrl.isNotBlank() &&
                 preset.availability != McpPresetAvailability.NEEDS_OAUTH &&
@@ -1250,7 +1254,7 @@ class McpHubActivity : PipSettingsPage() {
                 line(urlInput, 4)
             }
             if (showToken) {
-                line(label(if (preset == McpConnectorPreset.TAVILY) R.string.mcp_token_label_required else R.string.mcp_token_label, 13), 8)
+                line(label(R.string.mcp_token_label, 13), 8)
                 line(tokenInput, 4)
             }
         }
@@ -1265,10 +1269,6 @@ class McpHubActivity : PipSettingsPage() {
                 val url = if (showUrl) urlInput.text.toString().trim() else preset.defaultUrl
                 val token = if (showToken) tokenInput.text.toString().trim() else ""
                 tokenInput.text.clear()
-                if (preset == McpConnectorPreset.TAVILY && token.isEmpty()) {
-                    Toast.makeText(this@McpHubActivity, R.string.mcp_state_needs_key, Toast.LENGTH_LONG).show()
-                    return@setPositiveButton
-                }
                 if (!isValidMcpEndpoint(url, token)) {
                     Toast.makeText(this@McpHubActivity, R.string.mcp_bad_url, Toast.LENGTH_LONG).show()
                     return@setPositiveButton

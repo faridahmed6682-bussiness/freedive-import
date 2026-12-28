@@ -109,12 +109,46 @@ class McpHubAndGitHubTest {
     @Test fun presetsArePreconfiguredHonestly() {
         assertEquals("https://mcp.context7.com/mcp", McpConnectorPreset.CONTEXT7.defaultUrl)
         assertEquals("https://mcp.exa.ai/mcp", McpConnectorPreset.EXA.defaultUrl)
-        assertEquals("https://mcp.tavily.com/mcp", McpConnectorPreset.TAVILY.defaultUrl)
+        // Tavily key is a server secret behind the proxy — no key
+        // field, no direct mcp.tavily.com URL in the app.
+        assertEquals(TAVILY_PROXY_URL, McpConnectorPreset.TAVILY.defaultUrl)
+        assertTrue(isTavilyProxyUrl(McpConnectorPreset.TAVILY.defaultUrl))
+        assertFalse(isTavilyProxyUrl("https://mcp.tavily.com/mcp"))
         assertEquals(McpPresetAvailability.READY_NO_KEY, McpConnectorPreset.CONTEXT7.availability)
         assertEquals(McpPresetAvailability.READY_NO_KEY, McpConnectorPreset.EXA.availability)
-        assertEquals(McpPresetAvailability.NEEDS_KEY, McpConnectorPreset.TAVILY.availability)
+        assertEquals(McpPresetAvailability.READY_NO_KEY, McpConnectorPreset.TAVILY.availability)
         assertEquals(McpPresetAvailability.NEEDS_OAUTH, McpConnectorPreset.NOTION.availability)
         assertFalse(isValidMcpEndpoint("https://mcp.tavily.com/mcp?tavilyApiKey=secret", ""))
+    }
+
+    @Test fun tavilyProxySendsPairingNeverAKey() {
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            val req = chain.request()
+            // Pairing header only: even a stale stored token must not
+            // ride to the proxy as Authorization / x-api-key.
+            assertEquals("pairing-abc", req.header("x-nexus-pairing"))
+            assertNull(req.header("Authorization"))
+            assertNull(req.header("x-api-key"))
+            val method = org.json.JSONObject(
+                okio.Buffer().also { req.body?.writeTo(it) }.readUtf8()
+            ).optString("method")
+            val (code, body) = when (method) {
+                "initialize" -> 200 to """{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"$MCP_PROTOCOL_VERSION"}}"""
+                "notifications/initialized" -> 202 to ""
+                else -> 200 to """{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"tavily-search"}]}}"""
+            }
+            Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(code)
+                .message("OK")
+                .body(body.toResponseBody("application/json".toMediaType())).build()
+        }.build()
+        val client = RemoteMcpClient(
+            client = http,
+            pairingHeader = { "pairing-abc" },
+            proxyClient = http
+        )
+        val result = client.probe(TAVILY_PROXY_URL, "stale-token-must-not-send")
+        assertTrue(result.ok)
+        assertEquals(listOf("tavily-search"), result.toolNames)
     }
 
     @Test fun gitHubSyncClientVerifiesFetchesStatusAndDispatchesWorkflow() {
