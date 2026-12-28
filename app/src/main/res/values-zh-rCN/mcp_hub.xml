@@ -189,4 +189,15 @@
     <string name="mcp_github_deploy_done">部署已开始。网站: %1$s\nActions: %2$s</string>
     <string name="mcp_github_build_done">构建已开始。Actions: %1$s</string>
     <string name="mcp_github_deploy_failed">部署设置失败 (%1$s)。免费 Pages 需要公开仓库。</string>
+    <string name="mcp_oauth_failed">登录未完成。请再次点击连接。</string>
+    <string name="mcp_preset_note_android_skills">完全离线运行：搜索此手机上已有的 Android 和应用技能规则。数据不会离开设备。</string>
+    <string name="mcp_preset_note_google">在此手机上一键 Google 登录。仅只读搜索 Gmail；不会发送、更改或删除。无需输入 URL 或 API 密钥。</string>
+    <string name="mcp_preset_note_notion">在浏览器中登录 Notion；Freedive 不会看到您的密码，也无需粘贴密钥。之后在聊天中提到 Notion 即可只读搜索。令牌仅保存在内存中。</string>
+    <string name="mcp_preset_note_obscura">Obscura 本身只能在电脑/服务器运行，Freedive 使用设备端替代方案：直接抓取网页，连接后通过 Exa/Tavily 搜索。不是隐身浏览器。</string>
+    <string name="mcp_preset_note_proxy">通过保存密钥为服务器机密的代理预先配置。连接后聊天可通过该代理向 Tavily 发送问题。此应用内没有密钥。</string>
+    <string name="mcp_preset_note_proxy_pending">Tavily 需要 API 密钥，因此通过您自己的免费 Cloudflare 代理运行，而不是在此询问密钥。部署 worker/mcp-proxy，将密钥添加为 Worker 机密，在应用构建中设置代理 URL，即可一键连接。在此之前无法连接。</string>
+    <string name="mcp_state_oauth_ready">就绪 · 点击在浏览器登录</string>
+    <string name="mcp_state_offline_ready">就绪 · 在此手机离线工作</string>
+    <string name="mcp_state_proxy_pending">代理设置待完成 · 应用内无需密钥</string>
+    <string name="mcp_state_setup_pending">一次性 Google 设置待完成</string>
 </resources>
