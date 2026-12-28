@@ -492,7 +492,7 @@ class ControlActivity : Activity() {
                 }
                 if (mode == ChatMode.TEXT && chat && result.problem() == null) {
                     val reply = result.action
-                    if (reply is AgentAction.Answer && isValidAnswer(reply, null)) {
+                    if (reply is AgentAction.Answer && isValidChatAnswer(reply)) {
                         goal.text.clear()
                         if (!ChatTasks.chat(text, reply.text)) status.text = reply.text
                     } else {

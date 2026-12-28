@@ -9,8 +9,14 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.TextUtils
 import android.text.format.DateUtils
+import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
+import android.text.style.TypefaceSpan
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -279,7 +285,7 @@ internal class ChatHome(
                 })
             }
             addView(label(size = 16, color = primaryText).apply {
-                text = body
+                text = if (mine) body else formatChatReply(body, dark, muted)
                 setPadding(dp(15), dp(11), dp(15), dp(11))
                 setTextIsSelectable(true)
                 setLineSpacing(dp(3).toFloat(), 1f)
@@ -291,6 +297,48 @@ internal class ChatHome(
             })
         }
         feed.line(row, if (mine) 15 else 9)
+    }
+
+    private fun formatChatReply(body: String, dark: Boolean, labelColor: Int): CharSequence {
+        if ("```" !in body) return body
+        val codeBg = if (dark) 0xFF1E222A.toInt() else 0xFFEFEAE9.toInt()
+        val out = SpannableStringBuilder()
+        var inFence = false
+        val lines = body.split('\n')
+        for ((index, line) in lines.withIndex()) {
+            val trimmed = line.trimStart()
+            if (trimmed.startsWith("```")) {
+                if (!inFence) {
+                    inFence = true
+                    val lang = trimmed.removePrefix("```").trim()
+                    if (lang.isNotEmpty()) {
+                        if (out.isNotEmpty() && out.last() != '\n') out.append('\n')
+                        val start = out.length
+                        out.append(lang)
+                        out.setSpan(TypefaceSpan("monospace"), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        out.setSpan(RelativeSizeSpan(0.8f), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        out.setSpan(ForegroundColorSpan(labelColor), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        out.append('\n')
+                    }
+                } else {
+                    inFence = false
+                    if (index < lines.lastIndex && out.isNotEmpty() && out.last() != '\n') out.append('\n')
+                }
+                continue
+            }
+            val start = out.length
+            out.append(line)
+            if (inFence) {
+                if (out.length > start) {
+                    out.setSpan(TypefaceSpan("monospace"), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    out.setSpan(RelativeSizeSpan(0.88f), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    out.setSpan(BackgroundColorSpan(codeBg), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+            }
+            if (index < lines.lastIndex) out.append('\n')
+        }
+        while (out.isNotEmpty() && out.last() == '\n') out.delete(out.length - 1, out.length)
+        return out
     }
 
     private fun task(turn: ChatMessage): View = with(ui) {

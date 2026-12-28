@@ -157,9 +157,12 @@ internal object ChatTasks {
 
     private fun save(message: ChatMessage, sameSession: Boolean): Boolean {
         checkSession()
-        val valid = safeText(message.question) && safeText(message.reply)
+        val isChatReply = !message.phone && message.status == ExchangeStatus.REPLIED
+        val replyValid = if (isChatReply) validChatReplyText(message.reply) else safeText(message.reply)
+        val valid = safeText(message.question) && replyValid
         if (valid && sameSession && ModelSession.current != null && message.status != ExchangeStatus.INTERRUPTED) {
-            recent[selected] = previous(message.phone).followedBy(message.question, message.reply, checkNotNull(message.status))
+            val contextReply = if (isChatReply) truncateChatContext(message.reply) else message.reply
+            recent[selected] = previous(message.phone).followedBy(message.question, contextReply, checkNotNull(message.status))
         } else {
             recent.remove(selected)
         }

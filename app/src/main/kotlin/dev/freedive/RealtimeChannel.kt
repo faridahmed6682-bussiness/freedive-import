@@ -394,7 +394,7 @@ internal class RealtimeChannel(private val config: PlannerConfig) : WebSocketLis
             require(itemId == null || ended && text.toString() == answer)
             val usage = response.optJSONObject("usage")?.usageCounts("input_tokens", "output_tokens")
             return try {
-                parseAgentReply(answer, usage)
+                parseAgentReply(answer, usage, chatOnly = turn.chatOnly)
             } catch (_: Exception) {
                 PlannerResult(error = PlannerError.INVALID_REPLY)
             }

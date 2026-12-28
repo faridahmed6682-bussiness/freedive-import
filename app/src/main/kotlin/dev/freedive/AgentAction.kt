@@ -80,9 +80,12 @@ private fun JsonReader.agentText(limit: Int): String {
     return nextString().also { require(it == it.trim() && it.isVisibleValue(limit)) }
 }
 
-internal fun parseAgentAction(content: String): AgentAction = requireNotNull(parseAgentReply(content).action)
+internal fun parseAgentAction(content: String, chatOnly: Boolean = false): AgentAction =
+    requireNotNull(parseAgentReply(content, chatOnly = chatOnly).action)
 
-internal fun parseAgentReply(content: String, usage: PlannerUsage? = null): PlannerResult {
+internal fun parseAgentReply(
+    content: String, usage: PlannerUsage? = null, chatOnly: Boolean = false
+): PlannerResult {
     require(content.length in 2..AGENT_REPLY_LIMIT)
     if ("\"tool\"" in content) {
         val objectValue = checkedObject(content)
@@ -94,16 +97,16 @@ internal fun parseAgentReply(content: String, usage: PlannerUsage? = null): Plan
         val result = when (first) {
             "objective", "requirements", "action" -> reader.proposal(first, usage) {
                 reader.beginObject()
-                readAction(reader, reader.nextName())
+                readAction(reader, reader.nextName(), chatOnly)
             }
-            else -> PlannerResult(usage = usage, action = readAction(reader, first))
+            else -> PlannerResult(usage = usage, action = readAction(reader, first, chatOnly))
         }
         require(reader.peek() == JsonToken.END_DOCUMENT)
         result
     }
 }
 
-private fun readAction(reader: JsonReader, first: String): AgentAction {
+private fun readAction(reader: JsonReader, first: String, chatOnly: Boolean): AgentAction {
     var primary: String? = null
     var value: String? = null
     var extra: String? = null
@@ -132,7 +135,9 @@ private fun readAction(reader: JsonReader, first: String): AgentAction {
                     "draw", "addInk" -> drawing = requireNotNull(InkDrawing.read(reader))
                     "answer" -> {
                         require(reader.peek() == JsonToken.STRING)
-                        value = reader.nextString().also { require(validAnswerText(it)) }
+                        value = reader.nextString().also {
+                            require(if (chatOnly) validChatReplyText(it) else validAnswerText(it))
+                        }
                     }
                     "subject" -> {
                         require(reader.peek() == JsonToken.STRING)

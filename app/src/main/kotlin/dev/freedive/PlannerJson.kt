@@ -343,7 +343,8 @@ internal fun parseSteps(content: String, goal: String, labels: List<String>): Li
 }
 
 internal fun parsePlannerReply(
-    bytes: ByteArray, size: Int, goal: String, labels: List<String>, agent: Boolean = false, account: Boolean = false
+    bytes: ByteArray, size: Int, goal: String, labels: List<String>, agent: Boolean = false,
+    account: Boolean = false, chatOnly: Boolean = false
 ): PlannerResult {
     var usage: PlannerUsage? = null
     return try {
@@ -360,7 +361,7 @@ internal fun parsePlannerReply(
             }
             require(reader.peek() == JsonToken.END_DOCUMENT)
         }
-        if (agent) parseAgentReply(requireNotNull(content), usage)
+        if (agent) parseAgentReply(requireNotNull(content), usage, chatOnly)
         else PlannerResult(parseSteps(requireNotNull(content), goal, labels), usage)
     } catch (failure: ProviderFailure) {
         PlannerResult(usage = usage, error = failure.reason)
