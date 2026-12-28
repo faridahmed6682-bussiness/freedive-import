@@ -17,6 +17,7 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
@@ -24,7 +25,11 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.net.toUri
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.Scope
 import androidx.core.view.isVisible
+import java.security.MessageDigest
 import java.text.DateFormat
 import java.util.Date
 import java.util.concurrent.Executors
@@ -32,13 +37,21 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 // Unified MCP Hub matching Freedive's ControlViews color/button system and the pill-tab sync layout.
 class McpHubActivity : PipSettingsPage() {
+    private companion object {
+        const val GOOGLE_AUTH_REQUEST_CODE = 4107
+    }
+
     private enum class Tab { GITHUB, INTEGRATIONS, LOCAL, SKILLS }
 
     private val ui by lazy { ControlViews(this) }
     private val worker = Executors.newFixedThreadPool(2)
     private val githubClient = GitHubSyncClient()
     private val deviceFlowClient = GitHubDeviceFlowClient()
-    private val remoteClient = RemoteMcpClient()
+    private val remoteClient = RemoteMcpClient(
+        pairingHeader = {
+            runCatching { ensureFreePairing(applicationContext).headerValue() }.getOrNull()
+        }
+    )
     private var currentTab = Tab.GITHUB
     private var showLocalToken = false
     private var skillQuery = ""
@@ -55,6 +68,239 @@ class McpHubActivity : PipSettingsPage() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        ChatTasks.connect(this)
+        McpSessionStore.ensureCache(McpOnDemandCache.get(this))
+        if (handleOAuthCallback(intent)) currentTab = Tab.INTEGRATIONS
+        render()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (handleOAuthCallback(intent)) currentTab = Tab.INTEGRATIONS
+        render()
+    }
+
+    // Notion OAuth returns via dev.freedive.control:/oauth/notion?code=...&state=...
+    // State must match the pending request and be fresh; anything else is
+    // ignored so another app cannot inject a code.
+    private fun handleOAuthCallback(intent: Intent?): Boolean {
+        val data = intent?.data ?: return false
+        if (data.scheme != "dev.freedive.control" || !data.host.isNullOrEmpty() || data.path != "/oauth/notion") return false
+        val pending = McpOAuthStore.pending ?: return true
+        val code = data.getQueryParameter("code").orEmpty()
+        val state = data.getQueryParameter("state").orEmpty()
+        McpOAuthStore.pending = null
+        val stateMatches = MessageDigest.isEqual(
+            state.toByteArray(Charsets.UTF_8),
+            pending.state.toByteArray(Charsets.UTF_8)
+        )
+        if (code.isBlank() || !stateMatches || pending.isExpired()) {
+            Toast.makeText(this, R.string.mcp_oauth_failed, Toast.LENGTH_LONG).show()
+            return true
+        }
+        Toast.makeText(this, R.string.mcp_testing, Toast.LENGTH_SHORT).show()
+        worker.execute {
+            val tokens = McpOAuthClient().exchangeNotionCode(
+                pending.clientId, code, pending.codeVerifier
+            )
+            val result = tokens?.let { remoteClient.probe(NOTION_MCP_URL, it.accessToken) }
+            runOnUiThread {
+                if (isDestroyed || isFinishing) return@runOnUiThread
+                if (tokens != null && result?.ok == true && result.toolNames.isNotEmpty()) {
+                    McpOAuthStore.putRefresh(McpConnectorPreset.NOTION, tokens.refreshToken)
+                    McpSessionStore.ensureCache(McpOnDemandCache.get(this@McpHubActivity))
+                        .put("manifest", McpConnectorPreset.NOTION.name, result.toolNames.joinToString("\n"))
+                    McpSessionStore.putConnector(
+                        McpConnectorState(
+                            preset = McpConnectorPreset.NOTION,
+                            url = NOTION_MCP_URL,
+                            token = tokens.accessToken,
+                            connected = true,
+                            toolCount = result.toolNames.size
+                        )
+                    )
+                } else {
+                    Toast.makeText(this@McpHubActivity, R.string.mcp_oauth_failed, Toast.LENGTH_LONG).show()
+                    if (McpSessionStore.connector(McpConnectorPreset.NOTION)?.connected != true) {
+                        McpSessionStore.putConnector(
+                            McpConnectorState(
+                                preset = McpConnectorPreset.NOTION,
+                                url = NOTION_MCP_URL,
+                                connected = false,
+                                lastError = true
+                            )
+                        )
+                    }
+                }
+                render()
+            }
+        }
+        return true
+    }
+
+    private fun startNotionOAuth() {
+        Toast.makeText(this, R.string.mcp_testing, Toast.LENGTH_SHORT).show()
+        worker.execute {
+            val client = McpOAuthClient()
+            var clientId = McpOAuthStore.clientId(this@McpHubActivity, McpConnectorPreset.NOTION)
+            if (clientId.isBlank()) {
+                clientId = client.registerNotionClient().orEmpty()
+                if (clientId.isNotBlank()) {
+                    McpOAuthStore.saveClientId(this@McpHubActivity, McpConnectorPreset.NOTION, clientId)
+                }
+            }
+            // A stored refresh token can reconnect without the browser.
+            val refresh = McpOAuthStore.refresh(McpConnectorPreset.NOTION)
+            val refreshed = if (clientId.isNotBlank() && refresh.isNotBlank()) {
+                client.refreshNotion(clientId, refresh)
+            } else {
+                null
+            }
+            if (refreshed != null) {
+                val result = remoteClient.probe(NOTION_MCP_URL, refreshed.accessToken)
+                runOnUiThread {
+                    if (isDestroyed || isFinishing) return@runOnUiThread
+                    if (result.ok && result.toolNames.isNotEmpty()) {
+                        McpOAuthStore.putRefresh(McpConnectorPreset.NOTION, refreshed.refreshToken)
+                        McpSessionStore.ensureCache(McpOnDemandCache.get(this@McpHubActivity))
+                            .put("manifest", McpConnectorPreset.NOTION.name, result.toolNames.joinToString("\n"))
+                        McpSessionStore.putConnector(
+                            McpConnectorState(
+                                preset = McpConnectorPreset.NOTION,
+                                url = NOTION_MCP_URL,
+                                token = refreshed.accessToken,
+                                connected = true,
+                                toolCount = result.toolNames.size
+                            )
+                        )
+                        render()
+                        return@runOnUiThread
+                    }
+                    openNotionAuthorize(clientId)
+                }
+                return@execute
+            }
+            runOnUiThread {
+                if (isDestroyed || isFinishing) return@runOnUiThread
+                if (clientId.isBlank()) {
+                    Toast.makeText(this@McpHubActivity, R.string.mcp_oauth_failed, Toast.LENGTH_LONG).show()
+                } else {
+                    openNotionAuthorize(clientId)
+                }
+            }
+        }
+    }
+
+    private fun openNotionAuthorize(clientId: String) {
+        val verifier = randomUrlSafe(48)
+        val state = randomUrlSafe(24)
+        McpOAuthStore.pending = PendingMcpOAuth(
+            preset = McpConnectorPreset.NOTION,
+            clientId = clientId,
+            codeVerifier = verifier,
+            state = state
+        )
+        try {
+            startActivity(
+                Intent(
+                    Intent.ACTION_VIEW,
+                    notionAuthorizeUrl(clientId, state, pkceChallenge(verifier)).toUri()
+                )
+            )
+        } catch (_: ActivityNotFoundException) {
+            McpOAuthStore.pending = null
+            Toast.makeText(this, R.string.mcp_oauth_failed, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    // Google Workspace: one-tap sign-in via Play Services AuthorizationClient
+    // with the owner's Android OAuth client (package + SHA-1 matched by
+    // Google). No URL/API-key/Client-ID field ever. Access token memory-only;
+    // reconnect re-authorizes silently when consent already exists.
+    private fun startGoogleOAuth() {
+        Toast.makeText(this, R.string.mcp_testing, Toast.LENGTH_SHORT).show()
+        val request = AuthorizationRequest.builder()
+            .setRequestedScopes(GOOGLE_OAUTH_SCOPES.map { Scope(it) })
+            .build()
+        Identity.getAuthorizationClient(this)
+            .authorize(request)
+            .addOnSuccessListener { result ->
+                val pendingIntent = result.pendingIntent
+                if (result.hasResolution() && pendingIntent != null) {
+                    try {
+                        startIntentSenderForResult(
+                            pendingIntent.intentSender, GOOGLE_AUTH_REQUEST_CODE,
+                            null, 0, 0, 0
+                        )
+                    } catch (_: Exception) {
+                        googleAuthFailed()
+                    }
+                } else {
+                    connectGoogleWithToken(result.accessToken.orEmpty())
+                }
+            }
+            .addOnFailureListener { googleAuthFailed() }
+    }
+
+    @Deprecated("Activity result for Google authorization resolution")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != GOOGLE_AUTH_REQUEST_CODE) return
+        val token = try {
+            Identity.getAuthorizationClient(this)
+                .getAuthorizationResultFromIntent(data).accessToken.orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+        connectGoogleWithToken(token)
+    }
+
+    private fun connectGoogleWithToken(accessToken: String) {
+        if (accessToken.isBlank()) {
+            googleAuthFailed()
+            return
+        }
+        worker.execute {
+            val result = remoteClient.probe(GOOGLE_MCP_GMAIL_URL, accessToken)
+            runOnUiThread {
+                if (isDestroyed || isFinishing) return@runOnUiThread
+                if (result.ok && result.toolNames.isNotEmpty()) {
+                    McpSessionStore.ensureCache(McpOnDemandCache.get(this@McpHubActivity))
+                        .put(
+                            "manifest", McpConnectorPreset.GOOGLE_WORKSPACE.name,
+                            result.toolNames.joinToString("\n")
+                        )
+                    McpSessionStore.putConnector(
+                        McpConnectorState(
+                            preset = McpConnectorPreset.GOOGLE_WORKSPACE,
+                            url = GOOGLE_MCP_GMAIL_URL,
+                            token = accessToken,
+                            connected = true,
+                            toolCount = result.toolNames.size
+                        )
+                    )
+                } else {
+                    googleAuthFailed()
+                }
+                render()
+            }
+        }
+    }
+
+    private fun googleAuthFailed() {
+        // Cancel/failure must not wipe a previously working connection.
+        Toast.makeText(this, R.string.mcp_oauth_failed, Toast.LENGTH_LONG).show()
+        if (McpSessionStore.connector(McpConnectorPreset.GOOGLE_WORKSPACE)?.connected != true) {
+            McpSessionStore.putConnector(
+                McpConnectorState(
+                    preset = McpConnectorPreset.GOOGLE_WORKSPACE,
+                    url = GOOGLE_MCP_GMAIL_URL,
+                    connected = false,
+                    lastError = true
+                )
+            )
+        }
         render()
     }
 
@@ -289,6 +535,59 @@ class McpHubActivity : PipSettingsPage() {
         }
         line(repoCard, 6)
 
+        val bound = ChatTasks.currentRepo()
+        val chatRepoCard = column().apply {
+            background = shape(card, 16).apply { setStroke(dp(1), if (bound != null) mint else stroke) }
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            line(label(size = 13, color = if (bound != null) mint else muted).apply {
+                text = if (bound != null) getString(R.string.mcp_github_chat_bound, bound.ownerRepo, bound.branch)
+                else getString(R.string.mcp_github_chat_unbound)
+            }, 0)
+            val canBindSelected = isValidGitHubRepo(gh.ownerRepo) &&
+                (bound == null || !bound.allowsRepo(gh.ownerRepo) || bound.branch != gh.branch)
+            if (canBindSelected) {
+                line(button(R.string.mcp_github_chat_bind, color = ink).apply {
+                    setTextColor(mint)
+                    textSize = 13f
+                    setOnClickListener {
+                        ChatTasks.bindRepo(ChatRepoBinding(gh.ownerRepo, gh.branch))
+                        render()
+                    }
+                }, 8)
+            }
+            if (bound != null) {
+                line(button(R.string.mcp_github_chat_unbind, color = Color.TRANSPARENT).apply {
+                    setTextColor(rose)
+                    textSize = 13f
+                    setOnClickListener {
+                        ChatTasks.unbindRepo()
+                        render()
+                    }
+                }, 4)
+            }
+        }
+        line(chatRepoCard, 8)
+
+        if (gh.connected) {
+            line(button(R.string.mcp_github_create_repo, R.id.mcp_github_create_repo, card).apply {
+                setTextColor(mint)
+                isEnabled = !busy
+                setOnClickListener { openCreateRepoDialog() }
+            }, 8)
+            if (isValidGitHubRepo(gh.ownerRepo)) {
+                line(button(R.string.mcp_github_deploy_pages, R.id.mcp_github_deploy_pages, card).apply {
+                    setTextColor(mint)
+                    isEnabled = !busy
+                    setOnClickListener { confirmDeploy(pages = true) }
+                }, 8)
+                line(button(R.string.mcp_github_build_android, R.id.mcp_github_build_android, card).apply {
+                    setTextColor(mint)
+                    isEnabled = !busy
+                    setOnClickListener { confirmDeploy(pages = false) }
+                }, 8)
+            }
+        }
+
         val syncHeader = LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
             val left = label(R.string.mcp_github_sync_label, 14).apply { typeface = strong }
@@ -357,7 +656,20 @@ class McpHubActivity : PipSettingsPage() {
             val statusText = when {
                 isGithub && McpSessionStore.github.connected -> "@${McpSessionStore.github.username}"
                 isGithub -> getString(R.string.mcp_state_off)
-                state == null -> getString(R.string.mcp_state_off)
+                state == null -> when (effectiveAvailability(preset)) {
+                    McpPresetAvailability.READY_NO_KEY -> getString(R.string.mcp_state_ready)
+                    McpPresetAvailability.OAUTH_READY -> getString(R.string.mcp_state_oauth_ready)
+                    McpPresetAvailability.OFFLINE_READY -> getString(R.string.mcp_state_offline_ready)
+                    McpPresetAvailability.PROXY_PENDING -> getString(R.string.mcp_state_proxy_pending)
+                    McpPresetAvailability.SETUP_PENDING -> getString(R.string.mcp_state_setup_pending)
+                    McpPresetAvailability.NEEDS_KEY -> getString(R.string.mcp_state_needs_key)
+                    McpPresetAvailability.NEEDS_OAUTH -> getString(R.string.mcp_state_needs_oauth)
+                    McpPresetAvailability.LOCAL_ONLY -> getString(R.string.mcp_state_local_only)
+                    McpPresetAvailability.CUSTOM -> getString(R.string.mcp_state_off)
+                }
+                state.connected && McpSessionStore.ensureCache(McpOnDemandCache.get(this@McpHubActivity))
+                    .get("manifest", preset.name).isNullOrBlank() ->
+                    getString(R.string.mcp_state_reconnect)
                 state.connected -> getString(R.string.mcp_state_connected, state.toolCount)
                 state.lastError -> getString(R.string.mcp_state_failed)
                 else -> getString(R.string.mcp_state_configured)
@@ -653,7 +965,10 @@ class McpHubActivity : PipSettingsPage() {
             "device_status · Battery, network, screen, Accessibility & foreground app",
             "list_installed_apps · Launchable app names & packages",
             "search_skills · Offline DivePilot app hints (max 5)",
-            "plan_mobile_goal · Sequential step breakdown & approval flags"
+            "plan_mobile_goal · Sequential step breakdown & approval flags",
+            "memory_save / memory_recall · 24h auto-expiring notes (no secrets)",
+            "sequential_think · Bounded multi-step reasoning trace",
+            "fetch_url · HTTPS-only clean webpage text (24h cache, SSRF-safe)"
         )
         line(column().apply {
             background = shape(card, 16).apply { setStroke(dp(1), stroke) }
@@ -661,6 +976,33 @@ class McpHubActivity : PipSettingsPage() {
             tools.forEachIndexed { idx, lineText ->
                 line(label(size = 13).apply { text = lineText }, if (idx == 0) 0 else 8)
             }
+        }, 6)
+
+        section(R.string.mcp_cache_label)
+        val cache = McpSessionStore.ensureCache(McpOnDemandCache.get(this@McpHubActivity))
+        val cacheStats = cache.stats()
+        val kbUsed = (cacheStats.totalBytes / 1024L).toInt()
+        line(column().apply {
+            background = shape(card, 16).apply { setStroke(dp(1), stroke) }
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            line(label(size = 13, color = primaryText).apply {
+                text = getString(R.string.mcp_cache_summary, cacheStats.entries, kbUsed)
+            }, 0)
+            line(button(R.string.mcp_cache_clear, color = ink).apply {
+                setTextColor(rose)
+                textSize = 13f
+                isEnabled = cacheStats.entries > 0
+                alpha = if (cacheStats.entries > 0) 1f else 0.5f
+                setOnClickListener {
+                    val deleted = cache.clearAll()
+                    Toast.makeText(
+                        this@McpHubActivity,
+                        getString(R.string.mcp_cache_cleared, deleted),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    render()
+                }
+            }, 8)
         }, 6)
 
         section(R.string.mcp_local_activity_label)
@@ -980,6 +1322,95 @@ class McpHubActivity : PipSettingsPage() {
             .show()
     }
 
+    private fun openCreateRepoDialog(): Unit = with(ui) {
+        val current = McpSessionStore.github
+        if (!current.connected) return
+        val nameInput = field(R.string.mcp_github_create_name_hint, View.generateViewId())
+        val descInput = field(R.string.mcp_github_create_desc_hint, View.generateViewId())
+        val privateCheck = CheckBox(this@McpHubActivity).apply {
+            setText(R.string.mcp_github_create_private)
+            setTextColor(primaryText)
+            isChecked = true
+            minHeight = dp(48)
+        }
+        val readmeCheck = CheckBox(this@McpHubActivity).apply {
+            setText(R.string.mcp_github_create_readme)
+            setTextColor(primaryText)
+            isChecked = true
+            minHeight = dp(48)
+        }
+        val bindCheck = CheckBox(this@McpHubActivity).apply {
+            setText(R.string.mcp_github_create_bind)
+            setTextColor(primaryText)
+            isChecked = true
+            minHeight = dp(48)
+        }
+        val box = column().apply {
+            setPadding(dp(20), dp(10), dp(20), 0)
+            line(nameInput, 0)
+            line(descInput, 8)
+            line(privateCheck, 8)
+            line(readmeCheck, 2)
+            line(bindCheck, 2)
+        }
+        AlertDialog.Builder(this@McpHubActivity)
+            .setTitle(R.string.mcp_github_create_repo)
+            .setView(box)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.mcp_github_create_action) { _, _ ->
+                val name = nameInput.text.toString().trim()
+                val desc = descInput.text.toString().trim()
+                val isPrivate = privateCheck.isChecked
+                val autoInit = readmeCheck.isChecked
+                val bindNow = bindCheck.isChecked
+                if (!isValidNewRepoName(name)) {
+                    Toast.makeText(this@McpHubActivity, R.string.mcp_github_bad_repo_name, Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                busy = true
+                render()
+                Toast.makeText(this@McpHubActivity, R.string.mcp_github_creating_repo, Toast.LENGTH_SHORT).show()
+                worker.execute {
+                    val created = githubClient.createRepository(current.token, name, desc, isPrivate, autoInit)
+                    runOnUiThread {
+                        busy = false
+                        if (isDestroyed || isFinishing) return@runOnUiThread
+                        if (McpSessionStore.github.token != current.token || !McpSessionStore.github.connected) {
+                            render()
+                            return@runOnUiThread
+                        }
+                        if (created == null) {
+                            Toast.makeText(this@McpHubActivity, R.string.mcp_github_create_failed, Toast.LENGTH_LONG).show()
+                            render()
+                            return@runOnUiThread
+                        }
+                        val updatedRepos = (listOf(created.fullName) + current.accessibleRepos).distinct()
+                        McpSessionStore.github = GitHubSessionState(
+                            username = current.username,
+                            token = current.token,
+                            ownerRepo = created.fullName,
+                            branch = created.defaultBranch,
+                            workflowFile = current.workflowFile,
+                            authLabel = current.authLabel,
+                            accessibleRepos = updatedRepos
+                        )
+                        if (bindNow) {
+                            ChatTasks.bindRepo(ChatRepoBinding(created.fullName, created.defaultBranch))
+                        }
+                        McpSessionStore.approvalQueue.recordActivity("github_create_repo", "Created ${created.fullName}")
+                        Toast.makeText(
+                            this@McpHubActivity,
+                            getString(R.string.mcp_github_created_repo, created.fullName),
+                            Toast.LENGTH_LONG
+                        ).show()
+                        render()
+                        refreshGitHubStatus()
+                    }
+                }
+            }
+            .show()
+    }
+
     private fun refreshGitHubStatus() {
         val gh = McpSessionStore.github
         if (!gh.connected || !isValidGitHubRepo(gh.ownerRepo)) return
@@ -1036,64 +1467,244 @@ class McpHubActivity : PipSettingsPage() {
             .show()
     }
 
+    // Pushes only the reviewed built-in workflow template, then (for Pages)
+    // enables Pages and dispatches the workflow. Explicit approval first.
+    private fun confirmDeploy(pages: Boolean) {
+        val gh = McpSessionStore.github
+        if (!gh.connected || !isValidGitHubRepo(gh.ownerRepo) || !isValidGitHubBranch(gh.branch)) return
+        val yaml = if (pages) pagesWorkflowYaml(gh.branch) else androidBuildWorkflowYaml(gh.branch)
+        if (yaml == null) return
+        val path = if (pages) PAGES_WORKFLOW_PATH else ANDROID_WORKFLOW_PATH
+        val file = if (pages) PAGES_WORKFLOW_FILE else ANDROID_WORKFLOW_FILE
+        val message = if (pages) {
+            getString(
+                R.string.mcp_github_deploy_confirm, gh.ownerRepo, gh.branch,
+                expectedPagesUrl(gh.ownerRepo).orEmpty()
+            )
+        } else {
+            getString(R.string.mcp_github_build_confirm, gh.ownerRepo, gh.branch)
+        }
+        AlertDialog.Builder(this)
+            .setTitle(if (pages) R.string.mcp_github_deploy_pages else R.string.mcp_github_build_android)
+            .setMessage(message)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                val current = McpSessionStore.github
+                if (!current.connected || current.token != gh.token ||
+                    current.ownerRepo != gh.ownerRepo || current.branch != gh.branch
+                ) return@setPositiveButton
+                busy = true
+                render()
+                Toast.makeText(this, R.string.mcp_github_deploy_working, Toast.LENGTH_SHORT).show()
+                worker.execute {
+                    // Preflight before any write: no partial state on failure.
+                    val info = githubClient.repoInfo(gh.token, gh.ownerRepo)
+                    val workflowExists = githubClient.repoFileExists(
+                        gh.token, gh.ownerRepo, gh.branch, path
+                    )
+                    val existing = if (workflowExists == true) {
+                        githubClient.readRepoFile(gh.token, gh.ownerRepo, gh.branch, path)
+                    } else null
+                    val entryExists = githubClient.repoFileExists(
+                        gh.token, gh.ownerRepo, gh.branch,
+                        if (pages) "index.html" else "gradlew"
+                    )
+                    val preflightFailure = when {
+                        info == null -> "repo_not_accessible"
+                        info.second != gh.branch -> "not_default_branch"
+                        pages && info.first -> "private_repo_pages_needs_public"
+                        workflowExists == null -> "workflow_check_failed"
+                        workflowExists && existing == null -> "existing_workflow_unreadable"
+                        existing != null && existing.content != yaml -> "existing_workflow_differs"
+                        entryExists == null -> "entry_check_failed"
+                        pages && entryExists == false -> "no_index_html"
+                        !pages && entryExists == false -> "no_gradlew"
+                        else -> null
+                    }
+                    val pushed = when {
+                        preflightFailure != null -> GitHubWriteResult.Error(preflightFailure)
+                        existing != null && existing.content == yaml ->
+                            GitHubWriteResult.Ok(path, existing.sha, deleted = false)
+                        else -> githubClient.pushFile(
+                            gh.token, gh.ownerRepo, gh.branch, path, yaml,
+                            if (pages) "Add GitHub Pages deploy workflow" else "Add Android build workflow"
+                        )
+                    }
+                    val failure: String? = when {
+                        pushed is GitHubWriteResult.Error -> pushed.reason
+                        pages -> githubClient.enablePages(gh.token, gh.ownerRepo)
+                        else -> null
+                    }
+                    // A just-pushed workflow can take a few seconds to register.
+                    var dispatched = false
+                    if (failure == null) {
+                        repeat(5) { attempt ->
+                            if (!dispatched) {
+                                if (attempt > 0) Thread.sleep(3_000)
+                                dispatched = githubClient.dispatchWorkflow(
+                                    gh.token, gh.ownerRepo, file, gh.branch
+                                )
+                            }
+                        }
+                    }
+                    val pagesInfo = if (pages && failure == null) {
+                        githubClient.fetchPages(gh.token, gh.ownerRepo)
+                    } else null
+                    runOnUiThread {
+                        busy = false
+                        if (isDestroyed || isFinishing) return@runOnUiThread
+                        val actionsUrl = "https://github.com/${gh.ownerRepo}/actions"
+                        val text = when {
+                            failure != null -> getString(R.string.mcp_github_deploy_failed, failure)
+                            !dispatched -> getString(R.string.mcp_github_deploy_failed, "dispatch_failed")
+                            pages -> getString(
+                                R.string.mcp_github_deploy_done,
+                                pagesInfo?.htmlUrl ?: expectedPagesUrl(gh.ownerRepo).orEmpty(),
+                                actionsUrl
+                            )
+                            else -> getString(R.string.mcp_github_build_done, actionsUrl)
+                        }
+                        McpSessionStore.approvalQueue.recordActivity(
+                            if (pages) "github_pages_deploy" else "github_android_build",
+                            "${gh.ownerRepo} ${failure ?: if (dispatched) "started" else "dispatch_failed"}"
+                        )
+                        Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+                        render()
+                    }
+                }
+            }
+            .show()
+    }
+
     private fun openConnectorDialog(preset: McpConnectorPreset) = with(ui) {
         val existing = McpSessionStore.connector(preset)
+        val availability = effectiveAvailability(preset)
+        // No preset shows an API-key field. Only Custom shows a URL field;
+        // key-based services go through the Cloudflare proxy, OAuth signs in
+        // in the browser, offline presets run on this phone.
+        val showUrl = availability == McpPresetAvailability.CUSTOM
+        val canConnect = showUrl ||
+            preset == McpConnectorPreset.SHIZUKU_TERMUX ||
+            availability == McpPresetAvailability.READY_NO_KEY ||
+            availability == McpPresetAvailability.OAUTH_READY ||
+            availability == McpPresetAvailability.OFFLINE_READY
         val urlInput = field(R.string.mcp_url_hint, View.generateViewId()).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             setText(existing?.url ?: preset.defaultUrl)
         }
-        val tokenInput = field(R.string.mcp_token_hint, View.generateViewId()).apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or
-                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI
-            typeface = font
-            setText(existing?.token.orEmpty())
+        val noteRes = when {
+            preset == McpConnectorPreset.SHIZUKU_TERMUX -> R.string.mcp_preset_note_shizuku
+            preset == McpConnectorPreset.ANDROID_SKILLS -> R.string.mcp_preset_note_android_skills
+            preset == McpConnectorPreset.OBSCURA -> R.string.mcp_preset_note_obscura
+            preset == McpConnectorPreset.NOTION -> R.string.mcp_preset_note_notion
+            preset == McpConnectorPreset.GOOGLE_WORKSPACE -> R.string.mcp_preset_note_google
+            preset == McpConnectorPreset.TAVILY &&
+                availability == McpPresetAvailability.PROXY_PENDING -> R.string.mcp_preset_note_proxy_pending
+            preset == McpConnectorPreset.TAVILY -> R.string.mcp_preset_note_proxy
+            availability == McpPresetAvailability.CUSTOM -> R.string.mcp_preset_note_custom
+            availability == McpPresetAvailability.READY_NO_KEY -> R.string.mcp_preset_note_ready
+            availability == McpPresetAvailability.NEEDS_OAUTH -> R.string.mcp_preset_note_oauth
+            availability == McpPresetAvailability.LOCAL_ONLY -> R.string.mcp_preset_note_local
+            else -> null
         }
         val box = column().apply {
             setPadding(dp(20), dp(8), dp(20), 0)
-            line(label(R.string.mcp_url_label, 13), 0)
-            line(urlInput, 4)
-            line(label(R.string.mcp_token_label, 13), 8)
-            line(tokenInput, 4)
+            if (noteRes != null) line(label(noteRes, 13), 0)
+            if (showUrl) {
+                line(label(R.string.mcp_url_label, 13), 8)
+                line(urlInput, 4)
+            }
         }
         val builder = AlertDialog.Builder(this@McpHubActivity)
             .setTitle(preset.title)
             .setView(box)
             .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(R.string.mcp_test_connection) { _, _ ->
-                val url = urlInput.text.toString().trim()
-                val token = tokenInput.text.toString().trim()
-                tokenInput.text.clear()
-                if (!isValidMcpEndpoint(url, token)) {
-                    Toast.makeText(this@McpHubActivity, R.string.mcp_bad_url, Toast.LENGTH_LONG).show()
-                    return@setPositiveButton
-                }
-                Toast.makeText(this@McpHubActivity, R.string.mcp_testing, Toast.LENGTH_SHORT).show()
-                worker.execute {
-                    val result = remoteClient.probe(url, token)
-                    runOnUiThread {
-                        if (isDestroyed || isFinishing) return@runOnUiThread
-                        McpSessionStore.putConnector(
-                            McpConnectorState(
-                                preset = preset,
-                                url = url,
-                                token = token,
-                                connected = result.ok,
-                                toolCount = result.toolNames.size,
-                                lastError = !result.ok
-                            )
-                        )
-                        render()
+        if (canConnect) {
+            builder.setPositiveButton(
+                if (showUrl) R.string.mcp_test_connection else R.string.mcp_connect
+            ) { _, _ ->
+                when {
+                    preset == McpConnectorPreset.NOTION -> startNotionOAuth()
+                    preset == McpConnectorPreset.GOOGLE_WORKSPACE -> startGoogleOAuth()
+                    availability == McpPresetAvailability.OFFLINE_READY ->
+                        connectOfflinePreset(preset)
+                    else -> {
+                        val url = if (showUrl) urlInput.text.toString().trim()
+                        else presetConnectUrl(preset)
+                        if (!isValidMcpEndpoint(url)) {
+                            Toast.makeText(
+                                this@McpHubActivity, R.string.mcp_bad_url, Toast.LENGTH_LONG
+                            ).show()
+                            return@setPositiveButton
+                        }
+                        Toast.makeText(
+                            this@McpHubActivity, R.string.mcp_testing, Toast.LENGTH_SHORT
+                        ).show()
+                        worker.execute {
+                            val result = remoteClient.probe(url)
+                            runOnUiThread {
+                                if (isDestroyed || isFinishing) return@runOnUiThread
+                                if (result.ok && result.toolNames.isNotEmpty()) {
+                                    McpSessionStore.ensureCache(
+                                        McpOnDemandCache.get(this@McpHubActivity)
+                                    ).put("manifest", preset.name, result.toolNames.joinToString("\n"))
+                                }
+                                if (result.error == "unauthorized") {
+                                    Toast.makeText(
+                                        this@McpHubActivity,
+                                        R.string.mcp_state_auth_failed,
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                                McpSessionStore.putConnector(
+                                    McpConnectorState(
+                                        preset = preset,
+                                        url = url,
+                                        connected = result.ok,
+                                        toolCount = result.toolNames.size,
+                                        lastError = !result.ok
+                                    )
+                                )
+                                render()
+                            }
+                        }
                     }
                 }
             }
+        }
         if (existing != null) {
             builder.setNeutralButton(R.string.mcp_remove) { _, _ ->
                 McpSessionStore.removeConnector(preset)
+                McpOAuthStore.clear(preset)
+                McpSessionStore.ensureCache(McpOnDemandCache.get(this@McpHubActivity))
+                    .remove("manifest", preset.name)
                 render()
             }
         }
         builder.show()
+    }
+
+    // Offline presets connect instantly on-device: Android Skills searches the
+    // bundled skill rules, the Obscura alternative fetches pages directly.
+    private fun connectOfflinePreset(preset: McpConnectorPreset) {
+        val tool = when (preset) {
+            McpConnectorPreset.ANDROID_SKILLS -> {
+                BundledSkills.setEnabled(this, true)
+                "search_skills"
+            }
+            else -> "fetch_url"
+        }
+        McpSessionStore.ensureCache(McpOnDemandCache.get(this))
+            .put("manifest", preset.name, tool)
+        McpSessionStore.putConnector(
+            McpConnectorState(
+                preset = preset,
+                url = "",
+                connected = true,
+                toolCount = 1
+            )
+        )
+        render()
     }
 
     private fun openHttps(url: String) {

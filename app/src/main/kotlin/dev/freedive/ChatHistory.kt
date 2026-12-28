@@ -46,13 +46,28 @@ internal object ChatTasks {
         private set
 
     val active get() = current != null
+    val currentId get() = selected
     val messages get() = if (privateMode) temporary else chats[selected]?.messages.orEmpty()
     val pending get() = current
     val history get() = chats.values.sortedByDescending { it.updated }
     val elapsed get() = SystemClock.elapsedRealtime() - startedAt
 
+    fun currentRepo(): ChatRepoBinding? = ChatRepoBindings.get(selected, privateMode)
+
+    fun bindRepo(binding: ChatRepoBinding): Boolean {
+        val ok = ChatRepoBindings.set(selected, binding, privateMode)
+        if (ok) changed()
+        return ok
+    }
+
+    fun unbindRepo() {
+        ChatRepoBindings.clear(selected, privateMode)
+        changed()
+    }
+
     fun connect(context: Context) {
         stopped = context.getString(R.string.stopped)
+        ChatRepoBindings.connect(context)
         if (prefs != null) return
         val store = context.applicationContext.getSharedPreferences("freedive.conversations", Context.MODE_PRIVATE)
         prefs = store
@@ -78,7 +93,10 @@ internal object ChatTasks {
 
     fun select(id: String? = null, privateChat: Boolean = false) {
         if (active || id != null && id !in chats) return
-        if (privateMode) recent.remove(selected)
+        if (privateMode) {
+            recent.remove(selected)
+            ChatRepoBindings.clearEphemeral(selected)
+        }
         temporary = emptyList()
         selected = id ?: UUID.randomUUID().toString()
         privateMode = privateChat
@@ -89,6 +107,7 @@ internal object ChatTasks {
         if (active && selected == id) return
         chats.remove(id)
         recent.remove(id)
+        ChatRepoBindings.clear(id, privateChat = false)
         prefs?.edit { remove(id) }
         if (selected == id) select() else changed()
     }
@@ -157,9 +176,12 @@ internal object ChatTasks {
 
     private fun save(message: ChatMessage, sameSession: Boolean): Boolean {
         checkSession()
-        val valid = safeText(message.question) && safeText(message.reply)
+        val isChatReply = !message.phone && message.status == ExchangeStatus.REPLIED
+        val replyValid = if (isChatReply) validChatReplyText(message.reply) else safeText(message.reply)
+        val valid = safeText(message.question) && replyValid
         if (valid && sameSession && ModelSession.current != null && message.status != ExchangeStatus.INTERRUPTED) {
-            recent[selected] = previous(message.phone).followedBy(message.question, message.reply, checkNotNull(message.status))
+            val contextReply = if (isChatReply) truncateChatContext(message.reply) else message.reply
+            recent[selected] = previous(message.phone).followedBy(message.question, contextReply, checkNotNull(message.status))
         } else {
             recent.remove(selected)
         }

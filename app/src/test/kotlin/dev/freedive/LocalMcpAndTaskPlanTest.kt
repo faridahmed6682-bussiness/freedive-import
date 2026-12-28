@@ -76,7 +76,17 @@ class LocalMcpAndTaskPlanTest {
             .getJSONObject("result").getJSONArray("tools")
         val names = (0 until tools.length()).map { tools.getJSONObject(it).getString("name") }.toSet()
         assertEquals(
-            setOf("device_status", "list_installed_apps", "search_skills", "plan_mobile_goal", "propose_action"),
+            setOf(
+                "device_status",
+                "list_installed_apps",
+                "search_skills",
+                "plan_mobile_goal",
+                "propose_action",
+                "memory_save",
+                "memory_recall",
+                "sequential_think",
+                "fetch_url"
+            ),
             names
         )
 
