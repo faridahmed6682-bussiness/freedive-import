@@ -55,6 +55,7 @@ class McpHubActivity : PipSettingsPage() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        McpSessionStore.ensureCache(McpOnDemandCache.get(this))
         render()
     }
 
@@ -653,7 +654,10 @@ class McpHubActivity : PipSettingsPage() {
             "device_status · Battery, network, screen, Accessibility & foreground app",
             "list_installed_apps · Launchable app names & packages",
             "search_skills · Offline DivePilot app hints (max 5)",
-            "plan_mobile_goal · Sequential step breakdown & approval flags"
+            "plan_mobile_goal · Sequential step breakdown & approval flags",
+            "memory_save / memory_recall · 24h auto-expiring notes (no secrets)",
+            "sequential_think · Bounded multi-step reasoning trace",
+            "fetch_url · HTTPS-only clean webpage text (24h cache, SSRF-safe)"
         )
         line(column().apply {
             background = shape(card, 16).apply { setStroke(dp(1), stroke) }
@@ -661,6 +665,33 @@ class McpHubActivity : PipSettingsPage() {
             tools.forEachIndexed { idx, lineText ->
                 line(label(size = 13).apply { text = lineText }, if (idx == 0) 0 else 8)
             }
+        }, 6)
+
+        section(R.string.mcp_cache_label)
+        val cache = McpSessionStore.ensureCache(McpOnDemandCache.get(this@McpHubActivity))
+        val cacheStats = cache.stats()
+        val kbUsed = (cacheStats.totalBytes / 1024L).toInt()
+        line(column().apply {
+            background = shape(card, 16).apply { setStroke(dp(1), stroke) }
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            line(label(size = 13, color = primaryText).apply {
+                text = getString(R.string.mcp_cache_summary, cacheStats.entries, kbUsed)
+            }, 0)
+            line(button(R.string.mcp_cache_clear, color = ink).apply {
+                setTextColor(rose)
+                textSize = 13f
+                isEnabled = cacheStats.entries > 0
+                alpha = if (cacheStats.entries > 0) 1f else 0.5f
+                setOnClickListener {
+                    val deleted = cache.clearAll()
+                    Toast.makeText(
+                        this@McpHubActivity,
+                        getString(R.string.mcp_cache_cleared, deleted),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    render()
+                }
+            }, 8)
         }, 6)
 
         section(R.string.mcp_local_activity_label)
@@ -1073,6 +1104,10 @@ class McpHubActivity : PipSettingsPage() {
                     val result = remoteClient.probe(url, token)
                     runOnUiThread {
                         if (isDestroyed || isFinishing) return@runOnUiThread
+                        if (result.ok && result.toolNames.isNotEmpty()) {
+                            McpSessionStore.ensureCache(McpOnDemandCache.get(this@McpHubActivity))
+                                .put("manifest", preset.name, result.toolNames.joinToString("\n"))
+                        }
                         McpSessionStore.putConnector(
                             McpConnectorState(
                                 preset = preset,
@@ -1090,6 +1125,8 @@ class McpHubActivity : PipSettingsPage() {
         if (existing != null) {
             builder.setNeutralButton(R.string.mcp_remove) { _, _ ->
                 McpSessionStore.removeConnector(preset)
+                McpSessionStore.ensureCache(McpOnDemandCache.get(this@McpHubActivity))
+                    .remove("manifest", preset.name)
                 render()
             }
         }

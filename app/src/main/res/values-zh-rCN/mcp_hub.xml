@@ -60,10 +60,14 @@
     <string name="mcp_integrations_note">可选的远程 MCP 服务默认关闭，连接后启用。令牌仅保存在内存中。</string>
     <string name="mcp_connector_github_desc">查看仓库、提交、CI 运行和发布</string>
     <string name="mcp_connector_context7_desc">获取最新官方库文档</string>
+    <string name="mcp_connector_android_skills_desc">按需加载 Android 与 Compose 技能（skydoves/android-skills-mcp）</string>
+    <string name="mcp_connector_obscura_desc">通过 Obscura 进行网页搜索与抓取（h4ckf0r0day/obscura）</string>
     <string name="mcp_connector_notion_desc">搜索并更新 Notion 页面和数据库</string>
     <string name="mcp_connector_brave_desc">通过 Brave Search MCP 实时搜索</string>
     <string name="mcp_connector_tavily_desc">通过 Tavily MCP 结构化研究搜索</string>
+    <string name="mcp_connector_exa_desc">通过 Exa MCP 语义网页搜索</string>
     <string name="mcp_connector_workspace_desc">Gmail、日历、云端硬盘、文档和表格</string>
+    <string name="mcp_connector_shizuku_desc">本地 127.0.0.1 Shizuku / Termux MCP 桥接</string>
     <string name="mcp_connector_custom_desc">任意 HTTPS MCP 地址或本地 Termux 127.0.0.1 服务</string>
     <string name="mcp_state_off">关闭</string>
     <string name="mcp_state_configured">已保存</string>
@@ -125,6 +129,10 @@
     <string name="mcp_local_ui_result">当前应用：%1$s · %2$d 个可读元素</string>
     <string name="mcp_local_ui_unavailable">无法读取界面树：%1$s</string>
     <string name="mcp_tab_local_pending">%1$s (%2$d)</string>
+    <string name="mcp_cache_label">自动过期缓存（24 小时）</string>
+    <string name="mcp_cache_summary">%1$d 项 · 已用 %2$d KB（上限 2 MB，24 小时自动清理）</string>
+    <string name="mcp_cache_clear">立即清空缓存</string>
+    <string name="mcp_cache_cleared">已清理 %1$d 项 MCP 缓存。</string>
 
     <string name="mcp_skills_note">离线应用技能保留在手机上，每步最多提供 5 条安全提示。</string>
     <string name="mcp_skills_search_hint">搜索技能（例如 YouTube search、Wi-Fi）</string>

@@ -75,10 +75,14 @@
     <string name="mcp_integrations_note">Optional remote MCP servers stay off until you connect them. Tokens stay in memory only.</string>
     <string name="mcp_connector_github_desc">Inspect repos, commits, CI runs, and releases</string>
     <string name="mcp_connector_context7_desc">Fetch current official library documentation</string>
+    <string name="mcp_connector_android_skills_desc">On-demand Android &amp; Compose skills (skydoves/android-skills-mcp)</string>
+    <string name="mcp_connector_obscura_desc">Stealth web search &amp; fetch via Obscura (h4ckf0r0day/obscura)</string>
     <string name="mcp_connector_notion_desc">Search and update Notion pages and databases</string>
     <string name="mcp_connector_brave_desc">Live web search via Brave Search MCP</string>
     <string name="mcp_connector_tavily_desc">Structured AI research search via Tavily MCP</string>
+    <string name="mcp_connector_exa_desc">Semantic web search via Exa MCP</string>
     <string name="mcp_connector_workspace_desc">Gmail, Calendar, Drive, Docs and Sheets</string>
+    <string name="mcp_connector_shizuku_desc">Local 127.0.0.1 Shizuku / Termux MCP bridge</string>
     <string name="mcp_connector_custom_desc">Any HTTPS MCP URL or local Termux 127.0.0.1 server</string>
     <string name="mcp_state_off">Off</string>
     <string name="mcp_state_configured">Saved</string>
@@ -140,6 +144,10 @@
     <string name="mcp_local_ui_result">Active app: %1$s · %2$d readable element(s)</string>
     <string name="mcp_local_ui_unavailable">UI tree unavailable: %1$s</string>
     <string name="mcp_tab_local_pending">%1$s (%2$d)</string>
+    <string name="mcp_cache_label">Auto-expiring cache (24h)</string>
+    <string name="mcp_cache_summary">%1$d item(s) · %2$d KB used (max 2 MB, auto-cleaned after 24h)</string>
+    <string name="mcp_cache_clear">Clear cache now</string>
+    <string name="mcp_cache_cleared">Cleared %1$d cached MCP item(s).</string>
 
     <string name="mcp_skills_note">Offline app skills stay on this phone and add up to 5 safe hints per step.</string>
     <string name="mcp_skills_search_hint">Search skills (e.g. YouTube search, Wi-Fi)</string>

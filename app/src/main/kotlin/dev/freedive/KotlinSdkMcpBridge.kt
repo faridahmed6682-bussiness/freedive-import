@@ -71,7 +71,10 @@ internal fun deviceStatusJson(status: MobileDeviceStatus, accessibilityConnected
 internal fun buildSdkMcpServer(
     backend: MobileMcpBackend,
     driver: AccessibilityBridgeDriver,
-    queue: McpApprovalQueue
+    queue: McpApprovalQueue,
+    memory: McpMemoryStore = McpMemoryStore(),
+    thinking: SequentialThinkingTrace = SequentialThinkingTrace(),
+    fetcher: SafeWebFetchClient = SafeWebFetchClient()
 ): Server {
     val server = Server(
         serverInfo = Implementation(name = "freedive-accessibility-mcp", version = "1.0.0"),
@@ -235,6 +238,91 @@ internal fun buildSdkMcpServer(
         mcpOk(found.toStatusJson())
     }
 
+    server.addTool(
+        name = "memory_save",
+        description = "Save a non-sensitive note in 24-hour auto-expiring memory. Passwords, OTPs, and tokens are rejected.",
+        inputSchema = Tool.Input(
+            properties = buildJsonObject {
+                putJsonObject("key") { put("type", "string") }
+                putJsonObject("note") { put("type", "string") }
+            },
+            required = listOf("key", "note")
+        )
+    ) { req ->
+        val key = req.arguments.stringArg("key")
+        val note = req.arguments.stringArg("note")
+        if (!memory.save(key, note)) return@addTool mcpErr("memory_rejected_or_invalid")
+        queue.recordActivity("memory_save", "Saved note key=${key.take(32)}")
+        mcpOk(JSONObject().put("saved", true).put("key", key.trim().lowercase()))
+    }
+
+    server.addTool(
+        name = "memory_recall",
+        description = "Search 24-hour auto-expiring memory notes by optional query.",
+        inputSchema = Tool.Input(
+            properties = buildJsonObject {
+                putJsonObject("query") { put("type", "string") }
+            }
+        )
+    ) { req ->
+        val query = req.arguments.stringArg("query")
+        val items = JSONArray()
+        for ((k, v) in memory.recall(query)) {
+            items.put(JSONObject().put("key", k).put("note", v))
+        }
+        queue.recordActivity("memory_recall", "Returned ${items.length()} note(s)")
+        mcpOk(JSONObject().put("notes", items))
+    }
+
+    server.addTool(
+        name = "sequential_think",
+        description = "Record one structured reasoning step for multi-step goals (bounded to 12 steps).",
+        inputSchema = Tool.Input(
+            properties = buildJsonObject {
+                putJsonObject("thought") { put("type", "string") }
+                putJsonObject("step") { put("type", "integer") }
+                putJsonObject("nextThoughtNeeded") { put("type", "boolean") }
+            },
+            required = listOf("thought")
+        )
+    ) { req ->
+        val thought = req.arguments.stringArg("thought")
+        if (thought.isBlank()) return@addTool mcpErr("empty_thought")
+        val step = req.arguments.stringArg("step").toIntOrNull() ?: 1
+        val next = req.arguments.stringArg("nextThoughtNeeded").toBooleanStrictOrNull() ?: false
+        val trace = thinking.record(thought, next, step)
+        queue.recordActivity("sequential_think", "Step ${trace.optInt("step")}")
+        mcpOk(trace)
+    }
+
+    server.addTool(
+        name = "fetch_url",
+        description = "Fetch a public HTTPS webpage and return clean bounded text (cached 24h, blocks private IPs).",
+        inputSchema = Tool.Input(
+            properties = buildJsonObject {
+                putJsonObject("url") { put("type", "string") }
+            },
+            required = listOf("url")
+        )
+    ) { req ->
+        val url = req.arguments.stringArg("url")
+        when (val fetched = fetcher.fetch(url)) {
+            is FetchToolResult.Ok -> {
+                queue.recordActivity("fetch_url", if (fetched.fromCache) "Cache hit" else "Fetched page")
+                mcpOk(
+                    JSONObject()
+                        .put("url", fetched.url)
+                        .put("fromCache", fetched.fromCache)
+                        .put("text", fetched.text)
+                )
+            }
+            is FetchToolResult.Error -> {
+                queue.recordActivity("fetch_url", "Blocked/failed: ${fetched.reason}")
+                mcpErr(fetched.reason)
+            }
+        }
+    }
+
     server.addResource(
         uri = "freedive://status/device",
         name = "Mobile device status",
@@ -295,12 +383,15 @@ internal class KotlinSdkMcpHost(
     private val driver: AccessibilityBridgeDriver,
     private val queue: McpApprovalQueue,
     private val token: McpPairingToken,
-    private val requestedPort: Int = 0
+    private val requestedPort: Int = 0,
+    private val memory: McpMemoryStore = McpMemoryStore(),
+    private val thinking: SequentialThinkingTrace = SequentialThinkingTrace(),
+    private val fetcher: SafeWebFetchClient = SafeWebFetchClient()
 ) : AutoCloseable {
     private val running = AtomicBoolean(false)
     private var engine: EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration>? = null
     private val transports = ConcurrentHashMap<String, SseServerTransport>()
-    private val jsonRpcFallback = LocalMcpServer(backend, driver, queue)
+    private val jsonRpcFallback = LocalMcpServer(backend, driver, queue, memory, thinking, fetcher)
 
     @Volatile var port: Int = -1
         private set
@@ -335,7 +426,7 @@ internal class KotlinSdkMcpHost(
                     queue.recordActivity("sse_connected", "External MCP client opened SSE stream")
                     val transport = SseServerTransport("/mcp/message", this)
                     transports[transport.sessionId] = transport
-                    val mcpServer = buildSdkMcpServer(backend, driver, queue)
+                    val mcpServer = buildSdkMcpServer(backend, driver, queue, memory, thinking, fetcher)
                     mcpServer.onClose { transports.remove(transport.sessionId) }
                     try {
                         mcpServer.createSession(transport)

@@ -21,15 +21,20 @@ private val workflowFileRegex = Regex("""^[A-Za-z0-9_.-]{1,100}\.ya?ml$""")
 internal enum class McpConnectorPreset(
     val title: String,
     val descriptionRes: Int,
-    val defaultUrl: String = ""
+    val defaultUrl: String = "",
+    val repoHint: String = ""
 ) {
-    GITHUB("GitHub", R.string.mcp_connector_github_desc, "https://api.github.com"),
-    CONTEXT7("Context7", R.string.mcp_connector_context7_desc, "https://mcp.context7.com/mcp"),
-    NOTION("Notion", R.string.mcp_connector_notion_desc, "https://mcp.notion.com/mcp"),
-    BRAVE_SEARCH("Brave Search", R.string.mcp_connector_brave_desc, ""),
-    TAVILY("Tavily Search", R.string.mcp_connector_tavily_desc, ""),
-    GOOGLE_WORKSPACE("Google Workspace", R.string.mcp_connector_workspace_desc, ""),
-    CUSTOM("Custom MCP", R.string.mcp_connector_custom_desc, "")
+    GITHUB("GitHub", R.string.mcp_connector_github_desc, "https://api.github.com", "github/github-mcp-server"),
+    CONTEXT7("Context7", R.string.mcp_connector_context7_desc, "https://mcp.context7.com/mcp", "upstash/context7"),
+    ANDROID_SKILLS("Android Skills", R.string.mcp_connector_android_skills_desc, "", "skydoves/android-skills-mcp"),
+    OBSCURA("Obscura Web Search", R.string.mcp_connector_obscura_desc, "", "h4ckf0r0day/obscura"),
+    BRAVE_SEARCH("Brave Search", R.string.mcp_connector_brave_desc, "", ""),
+    TAVILY("Tavily Search", R.string.mcp_connector_tavily_desc, "", ""),
+    EXA("Exa Search", R.string.mcp_connector_exa_desc, "", ""),
+    NOTION("Notion", R.string.mcp_connector_notion_desc, "https://mcp.notion.com/mcp", "makenotion/notion-mcp-server"),
+    GOOGLE_WORKSPACE("Google Workspace", R.string.mcp_connector_workspace_desc, "", "taylorwilsdon/google_workspace_mcp"),
+    SHIZUKU_TERMUX("Shizuku / Termux (Local)", R.string.mcp_connector_shizuku_desc, "http://127.0.0.1:8787/mcp", "shizzgar/shizuku-mcp"),
+    CUSTOM("Custom MCP", R.string.mcp_connector_custom_desc, "", "")
 }
 
 // Validates MCP endpoint URLs: HTTPS everywhere, or loopback HTTP (127.0.0.1) without a token.
@@ -107,6 +112,33 @@ internal object McpSessionStore {
     @Volatile var localToken: McpPairingToken = McpPairingToken.generate()
     @Volatile var localHost: KotlinSdkMcpHost? = null
     val approvalQueue = McpApprovalQueue()
+    @Volatile private var cacheRef: McpOnDemandCache? = null
+    @Volatile var memoryStore = McpMemoryStore()
+        private set
+    val thinkingTrace = SequentialThinkingTrace()
+    @Volatile var fetchClient = SafeWebFetchClient()
+        private set
+
+    @Synchronized
+    fun ensureCache(cache: McpOnDemandCache): McpOnDemandCache {
+        if (cacheRef !== cache) {
+            cacheRef = cache
+            memoryStore = McpMemoryStore(cache)
+            fetchClient = SafeWebFetchClient(cache)
+        }
+        cache.pruneExpired()
+        return cache
+    }
+
+    @Synchronized
+    fun connectedPresetSet(): Set<McpConnectorPreset> {
+        val result = LinkedHashSet<McpConnectorPreset>()
+        if (github.connected) result.add(McpConnectorPreset.GITHUB)
+        for ((preset, state) in connectors) {
+            if (state.connected) result.add(preset)
+        }
+        return result
+    }
 
     @Synchronized
     fun connector(preset: McpConnectorPreset): McpConnectorState? = connectors[preset]
@@ -142,7 +174,15 @@ internal object McpSessionStore {
         driver: AccessibilityBridgeDriver
     ): KotlinSdkMcpHost {
         localHost?.let { return it }
-        val host = KotlinSdkMcpHost(backend, driver, approvalQueue, localToken)
+        val host = KotlinSdkMcpHost(
+            backend = backend,
+            driver = driver,
+            queue = approvalQueue,
+            token = localToken,
+            memory = memoryStore,
+            thinking = thinkingTrace,
+            fetcher = fetchClient
+        )
         host.start()
         localHost = host
         return host

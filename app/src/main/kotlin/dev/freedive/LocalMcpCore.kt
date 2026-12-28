@@ -122,7 +122,10 @@ internal class AndroidMobileMcpBackend(private val context: Context) : MobileMcp
 internal class LocalMcpServer(
     private val backend: MobileMcpBackend,
     private val driver: AccessibilityBridgeDriver? = null,
-    private val approvalQueue: McpApprovalQueue? = null
+    private val approvalQueue: McpApprovalQueue? = null,
+    private val memory: McpMemoryStore = McpMemoryStore(),
+    private val thinking: SequentialThinkingTrace = SequentialThinkingTrace(),
+    private val fetcher: SafeWebFetchClient = SafeWebFetchClient()
 ) {
 
     fun handle(rawJson: String): String? {
@@ -200,7 +203,44 @@ internal class LocalMcpServer(
                     .put("text", JSONObject().put("type", "string")),
                 required = listOf("action", "target")
             )
-        ).apply {
+        )
+        .put(
+            toolDef(
+                "memory_save",
+                "Save a non-sensitive note in 24-hour auto-expiring memory.",
+                JSONObject()
+                    .put("key", JSONObject().put("type", "string"))
+                    .put("note", JSONObject().put("type", "string")),
+                required = listOf("key", "note")
+            )
+        )
+        .put(
+            toolDef(
+                "memory_recall",
+                "Search 24-hour auto-expiring memory notes by optional query.",
+                JSONObject().put("query", JSONObject().put("type", "string"))
+            )
+        )
+        .put(
+            toolDef(
+                "sequential_think",
+                "Record one structured reasoning step for multi-step goals (max 12).",
+                JSONObject()
+                    .put("thought", JSONObject().put("type", "string"))
+                    .put("step", JSONObject().put("type", "integer"))
+                    .put("nextThoughtNeeded", JSONObject().put("type", "boolean")),
+                required = listOf("thought")
+            )
+        )
+        .put(
+            toolDef(
+                "fetch_url",
+                "Fetch a public HTTPS webpage as clean bounded text (24h cache, blocks private IPs).",
+                JSONObject().put("url", JSONObject().put("type", "string")),
+                required = listOf("url")
+            )
+        )
+        .apply {
             if (driver != null) {
                 put(toolDef("read_ui_tree", "Read the active foreground app's privacy-scrubbed Accessibility UI tree.", JSONObject()))
             }
@@ -370,6 +410,47 @@ internal class LocalMcpServer(
                         .apply { if (actionRaw == "type") put("text", text) }
                         .put("requiresUserApproval", true)
                         .put("executed", false)
+                }
+            }
+            "memory_save" -> {
+                val key = args.optString("key")
+                val note = args.optString("note")
+                if (!memory.save(key, note)) return errorResponse(id, -32602, "memory_rejected_or_invalid")
+                approvalQueue?.recordActivity("memory_save", "Saved note key=${key.take(32)}")
+                JSONObject().put("saved", true).put("key", key.trim().lowercase())
+            }
+            "memory_recall" -> {
+                val query = args.optString("query")
+                val items = JSONArray()
+                for ((k, v) in memory.recall(query)) {
+                    items.put(JSONObject().put("key", k).put("note", v))
+                }
+                approvalQueue?.recordActivity("memory_recall", "Returned ${items.length()} note(s)")
+                JSONObject().put("notes", items)
+            }
+            "sequential_think" -> {
+                val thought = args.optString("thought")
+                if (thought.isBlank()) return errorResponse(id, -32602, "empty_thought")
+                val step = args.optInt("step", 1)
+                val next = args.optBoolean("nextThoughtNeeded", false)
+                val trace = thinking.record(thought, next, step)
+                approvalQueue?.recordActivity("sequential_think", "Step ${trace.optInt("step")}")
+                trace
+            }
+            "fetch_url" -> {
+                val url = args.optString("url")
+                when (val fetched = fetcher.fetch(url)) {
+                    is FetchToolResult.Ok -> {
+                        approvalQueue?.recordActivity("fetch_url", if (fetched.fromCache) "Cache hit" else "Fetched page")
+                        JSONObject()
+                            .put("url", fetched.url)
+                            .put("fromCache", fetched.fromCache)
+                            .put("text", fetched.text)
+                    }
+                    is FetchToolResult.Error -> {
+                        approvalQueue?.recordActivity("fetch_url", "Blocked/failed: ${fetched.reason}")
+                        return errorResponse(id, -32003, fetched.reason)
+                    }
                 }
             }
             else -> return errorResponse(id, -32601, "Unknown tool")
