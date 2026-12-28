@@ -643,6 +643,35 @@ internal class GitHubSyncClient(
         return entries
     }
 
+    // true = file exists, false = confirmed absent (404), null = unknown.
+    fun repoFileExists(token: String, ownerRepo: String, branch: String, path: String): Boolean? {
+        val cleanRepo = ownerRepo.trim()
+        val cleanBranch = branch.trim()
+        val cleanPath = path.trim()
+        if (!isValidGitHubRepo(cleanRepo) || !isValidGitHubBranch(cleanBranch) ||
+            !isValidGitHubFilePath(cleanPath)
+        ) return null
+        val url = contentsUrl(cleanRepo, cleanPath, cleanBranch) ?: return null
+        return try {
+            val req = Request.Builder()
+                .url(url)
+                .header("Accept", "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .apply { if (token.isNotBlank()) header("Authorization", "Bearer ${token.trim()}") }
+                .get()
+                .build()
+            client.newCall(req).execute().use { res ->
+                when {
+                    res.code in 200..299 -> true
+                    res.code == 404 -> false
+                    else -> null
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun readRepoFile(token: String, ownerRepo: String, branch: String, path: String): GitHubFileContent? {
         val cleanRepo = ownerRepo.trim()
         val cleanBranch = branch.trim()

@@ -1492,15 +1492,26 @@ class McpHubActivity : PipSettingsPage() {
                 worker.execute {
                     // Preflight before any write: no partial state on failure.
                     val info = githubClient.repoInfo(gh.token, gh.ownerRepo)
-                    val existing = githubClient.readRepoFile(gh.token, gh.ownerRepo, gh.branch, path)
-                    val rootFiles = githubClient.listRepoFiles(gh.token, gh.ownerRepo, gh.branch)
+                    val workflowExists = githubClient.repoFileExists(
+                        gh.token, gh.ownerRepo, gh.branch, path
+                    )
+                    val existing = if (workflowExists == true) {
+                        githubClient.readRepoFile(gh.token, gh.ownerRepo, gh.branch, path)
+                    } else null
+                    val entryExists = githubClient.repoFileExists(
+                        gh.token, gh.ownerRepo, gh.branch,
+                        if (pages) "index.html" else "gradlew"
+                    )
                     val preflightFailure = when {
                         info == null -> "repo_not_accessible"
                         info.second != gh.branch -> "not_default_branch"
                         pages && info.first -> "private_repo_pages_needs_public"
+                        workflowExists == null -> "workflow_check_failed"
+                        workflowExists && existing == null -> "existing_workflow_unreadable"
                         existing != null && existing.content != yaml -> "existing_workflow_differs"
-                        pages && "index.html" !in rootFiles -> "no_index_html"
-                        !pages && "gradlew" !in rootFiles -> "no_gradlew"
+                        entryExists == null -> "entry_check_failed"
+                        pages && entryExists == false -> "no_index_html"
+                        !pages && entryExists == false -> "no_gradlew"
                         else -> null
                     }
                     val pushed = if (preflightFailure != null) {
