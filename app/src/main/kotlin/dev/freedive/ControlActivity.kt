@@ -762,7 +762,7 @@ class ControlActivity : Activity() {
                         gmailSendAuthFailed()
                     }
                 } else {
-                    val granted = result.grantedScopes.any { it == Scope(GOOGLE_SEND_SCOPE) }
+                    val granted = result.grantedScopes.any { it == GOOGLE_SEND_SCOPE }
                     val token = result.accessToken.orEmpty()
                     if (granted && token.isNotBlank()) executeGmailSend(token)
                     else gmailSendAuthFailed()
@@ -780,7 +780,7 @@ class ControlActivity : Activity() {
         } catch (_: Exception) {
             null
         }
-        val granted = result?.grantedScopes?.any { it == Scope(GOOGLE_SEND_SCOPE) } == true
+        val granted = result?.grantedScopes?.any { it == GOOGLE_SEND_SCOPE } == true
         val token = result?.accessToken.orEmpty()
         if (granted && token.isNotBlank()) executeGmailSend(token) else gmailSendAuthFailed()
     }
