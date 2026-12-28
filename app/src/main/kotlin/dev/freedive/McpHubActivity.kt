@@ -62,7 +62,142 @@ class McpHubActivity : PipSettingsPage() {
         super.onCreate(state)
         ChatTasks.connect(this)
         McpSessionStore.ensureCache(McpOnDemandCache.get(this))
+        if (handleOAuthCallback(intent)) currentTab = Tab.INTEGRATIONS
         render()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (handleOAuthCallback(intent)) currentTab = Tab.INTEGRATIONS
+        render()
+    }
+
+    // Notion OAuth returns via dev.freedive.control:/oauth/notion?code=...&state=...
+    // State must match the pending request and be fresh; anything else is
+    // ignored so another app cannot inject a code.
+    private fun handleOAuthCallback(intent: Intent?): Boolean {
+        val data = intent?.data ?: return false
+        if (data.scheme != "dev.freedive.control" || data.path != "/oauth/notion") return false
+        val pending = McpOAuthStore.pending ?: return true
+        val code = data.getQueryParameter("code").orEmpty()
+        val state = data.getQueryParameter("state").orEmpty()
+        McpOAuthStore.pending = null
+        if (code.isBlank() || state != pending.state || pending.isExpired()) {
+            Toast.makeText(this, R.string.mcp_oauth_failed, Toast.LENGTH_LONG).show()
+            return true
+        }
+        Toast.makeText(this, R.string.mcp_testing, Toast.LENGTH_SHORT).show()
+        worker.execute {
+            val tokens = McpOAuthClient().exchangeNotionCode(
+                pending.clientId, code, pending.codeVerifier
+            )
+            val result = tokens?.let { remoteClient.probe(NOTION_MCP_URL, it.accessToken) }
+            runOnUiThread {
+                if (isDestroyed || isFinishing) return@runOnUiThread
+                if (tokens != null && result?.ok == true && result.toolNames.isNotEmpty()) {
+                    McpOAuthStore.putRefresh(McpConnectorPreset.NOTION, tokens.refreshToken)
+                    McpSessionStore.ensureCache(McpOnDemandCache.get(this@McpHubActivity))
+                        .put("manifest", McpConnectorPreset.NOTION.name, result.toolNames.joinToString("\n"))
+                    McpSessionStore.putConnector(
+                        McpConnectorState(
+                            preset = McpConnectorPreset.NOTION,
+                            url = NOTION_MCP_URL,
+                            token = tokens.accessToken,
+                            connected = true,
+                            toolCount = result.toolNames.size
+                        )
+                    )
+                } else {
+                    Toast.makeText(this@McpHubActivity, R.string.mcp_oauth_failed, Toast.LENGTH_LONG).show()
+                    McpSessionStore.putConnector(
+                        McpConnectorState(
+                            preset = McpConnectorPreset.NOTION,
+                            url = NOTION_MCP_URL,
+                            connected = false,
+                            lastError = true
+                        )
+                    )
+                }
+                render()
+            }
+        }
+        return true
+    }
+
+    private fun startNotionOAuth() {
+        Toast.makeText(this, R.string.mcp_testing, Toast.LENGTH_SHORT).show()
+        worker.execute {
+            val client = McpOAuthClient()
+            var clientId = McpOAuthStore.clientId(this@McpHubActivity, McpConnectorPreset.NOTION)
+            if (clientId.isBlank()) {
+                clientId = client.registerNotionClient().orEmpty()
+                if (clientId.isNotBlank()) {
+                    McpOAuthStore.saveClientId(this@McpHubActivity, McpConnectorPreset.NOTION, clientId)
+                }
+            }
+            // A stored refresh token can reconnect without the browser.
+            val refresh = McpOAuthStore.refresh(McpConnectorPreset.NOTION)
+            val refreshed = if (clientId.isNotBlank() && refresh.isNotBlank()) {
+                client.refreshNotion(clientId, refresh)
+            } else {
+                null
+            }
+            if (refreshed != null) {
+                val result = remoteClient.probe(NOTION_MCP_URL, refreshed.accessToken)
+                runOnUiThread {
+                    if (isDestroyed || isFinishing) return@runOnUiThread
+                    if (result.ok && result.toolNames.isNotEmpty()) {
+                        McpOAuthStore.putRefresh(McpConnectorPreset.NOTION, refreshed.refreshToken)
+                        McpSessionStore.ensureCache(McpOnDemandCache.get(this@McpHubActivity))
+                            .put("manifest", McpConnectorPreset.NOTION.name, result.toolNames.joinToString("\n"))
+                        McpSessionStore.putConnector(
+                            McpConnectorState(
+                                preset = McpConnectorPreset.NOTION,
+                                url = NOTION_MCP_URL,
+                                token = refreshed.accessToken,
+                                connected = true,
+                                toolCount = result.toolNames.size
+                            )
+                        )
+                        render()
+                        return@runOnUiThread
+                    }
+                    openNotionAuthorize(clientId)
+                }
+                return@execute
+            }
+            runOnUiThread {
+                if (isDestroyed || isFinishing) return@runOnUiThread
+                if (clientId.isBlank()) {
+                    Toast.makeText(this@McpHubActivity, R.string.mcp_oauth_failed, Toast.LENGTH_LONG).show()
+                } else {
+                    openNotionAuthorize(clientId)
+                }
+            }
+        }
+    }
+
+    private fun openNotionAuthorize(clientId: String) {
+        val verifier = randomUrlSafe(48)
+        val state = randomUrlSafe(24)
+        McpOAuthStore.pending = PendingMcpOAuth(
+            preset = McpConnectorPreset.NOTION,
+            clientId = clientId,
+            codeVerifier = verifier,
+            state = state
+        )
+        try {
+            startActivity(
+                Intent(
+                    Intent.ACTION_VIEW,
+                    notionAuthorizeUrl(clientId, state, pkceChallenge(verifier)).toUri()
+                )
+            )
+        } catch (_: ActivityNotFoundException) {
+            McpOAuthStore.pending = null
+            Toast.makeText(this, R.string.mcp_oauth_failed, Toast.LENGTH_LONG).show()
+        }
     }
 
     override fun onStart() {
@@ -407,8 +542,12 @@ class McpHubActivity : PipSettingsPage() {
                 isGithub -> getString(R.string.mcp_state_off)
                 preset == McpConnectorPreset.BRAVE_SEARCH && state == null ->
                     getString(R.string.mcp_state_unavailable_card)
-                state == null -> when (preset.availability) {
+                state == null -> when (effectiveAvailability(preset)) {
                     McpPresetAvailability.READY_NO_KEY -> getString(R.string.mcp_state_ready)
+                    McpPresetAvailability.OAUTH_READY -> getString(R.string.mcp_state_oauth_ready)
+                    McpPresetAvailability.OFFLINE_READY -> getString(R.string.mcp_state_offline_ready)
+                    McpPresetAvailability.PROXY_PENDING -> getString(R.string.mcp_state_proxy_pending)
+                    McpPresetAvailability.SETUP_PENDING -> getString(R.string.mcp_state_setup_pending)
                     McpPresetAvailability.NEEDS_KEY -> getString(R.string.mcp_state_needs_key)
                     McpPresetAvailability.NEEDS_OAUTH -> getString(R.string.mcp_state_needs_oauth)
                     McpPresetAvailability.LOCAL_ONLY -> getString(R.string.mcp_state_local_only)
@@ -1216,34 +1355,34 @@ class McpHubActivity : PipSettingsPage() {
 
     private fun openConnectorDialog(preset: McpConnectorPreset) = with(ui) {
         val existing = McpSessionStore.connector(preset)
-        // Pre-configured presets need no URL or key field — Tavily's
-        // key is a server secret behind the proxy. Only Custom (by
-        // definition) shows inputs; the rest connect or explain honestly.
-        val showUrl = preset.availability == McpPresetAvailability.CUSTOM
-        val showToken = preset.availability == McpPresetAvailability.CUSTOM
-        val canConnect = showUrl || preset == McpConnectorPreset.SHIZUKU_TERMUX ||
-            (preset.defaultUrl.isNotBlank() &&
-                preset.availability != McpPresetAvailability.NEEDS_OAUTH &&
-                preset.availability != McpPresetAvailability.LOCAL_ONLY)
+        val availability = effectiveAvailability(preset)
+        // No preset shows an API-key field. Only Custom shows a URL field;
+        // key-based services go through the Cloudflare proxy, OAuth signs in
+        // in the browser, offline presets run on this phone.
+        val showUrl = availability == McpPresetAvailability.CUSTOM
+        val canConnect = showUrl ||
+            preset == McpConnectorPreset.SHIZUKU_TERMUX ||
+            availability == McpPresetAvailability.READY_NO_KEY ||
+            availability == McpPresetAvailability.OAUTH_READY ||
+            availability == McpPresetAvailability.OFFLINE_READY
         val urlInput = field(R.string.mcp_url_hint, View.generateViewId()).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             setText(existing?.url ?: preset.defaultUrl)
         }
-        val tokenInput = field(R.string.mcp_token_hint, View.generateViewId()).apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or
-                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI
-            typeface = font
-            setText(existing?.token.orEmpty())
-        }
         val noteRes = when {
             preset == McpConnectorPreset.BRAVE_SEARCH -> R.string.mcp_preset_note_brave
             preset == McpConnectorPreset.SHIZUKU_TERMUX -> R.string.mcp_preset_note_shizuku
-            preset.availability == McpPresetAvailability.CUSTOM -> R.string.mcp_preset_note_custom
-            preset.availability == McpPresetAvailability.READY_NO_KEY -> R.string.mcp_preset_note_ready
-            preset.availability == McpPresetAvailability.NEEDS_KEY -> R.string.mcp_preset_note_key
-            preset.availability == McpPresetAvailability.NEEDS_OAUTH -> R.string.mcp_preset_note_oauth
-            preset.availability == McpPresetAvailability.LOCAL_ONLY -> R.string.mcp_preset_note_local
+            preset == McpConnectorPreset.ANDROID_SKILLS -> R.string.mcp_preset_note_android_skills
+            preset == McpConnectorPreset.OBSCURA -> R.string.mcp_preset_note_obscura
+            preset == McpConnectorPreset.NOTION -> R.string.mcp_preset_note_notion
+            preset == McpConnectorPreset.GOOGLE_WORKSPACE -> R.string.mcp_preset_note_google
+            preset == McpConnectorPreset.TAVILY &&
+                availability == McpPresetAvailability.PROXY_PENDING -> R.string.mcp_preset_note_proxy_pending
+            preset == McpConnectorPreset.TAVILY -> R.string.mcp_preset_note_proxy
+            availability == McpPresetAvailability.CUSTOM -> R.string.mcp_preset_note_custom
+            availability == McpPresetAvailability.READY_NO_KEY -> R.string.mcp_preset_note_ready
+            availability == McpPresetAvailability.NEEDS_OAUTH -> R.string.mcp_preset_note_oauth
+            availability == McpPresetAvailability.LOCAL_ONLY -> R.string.mcp_preset_note_local
             else -> null
         }
         val box = column().apply {
@@ -1252,10 +1391,6 @@ class McpHubActivity : PipSettingsPage() {
             if (showUrl) {
                 line(label(R.string.mcp_url_label, 13), 8)
                 line(urlInput, 4)
-            }
-            if (showToken) {
-                line(label(R.string.mcp_token_label, 13), 8)
-                line(tokenInput, 4)
             }
         }
         val builder = AlertDialog.Builder(this@McpHubActivity)
@@ -1266,38 +1401,50 @@ class McpHubActivity : PipSettingsPage() {
             builder.setPositiveButton(
                 if (showUrl) R.string.mcp_test_connection else R.string.mcp_connect
             ) { _, _ ->
-                val url = if (showUrl) urlInput.text.toString().trim() else preset.defaultUrl
-                val token = if (showToken) tokenInput.text.toString().trim() else ""
-                tokenInput.text.clear()
-                if (!isValidMcpEndpoint(url, token)) {
-                    Toast.makeText(this@McpHubActivity, R.string.mcp_bad_url, Toast.LENGTH_LONG).show()
-                    return@setPositiveButton
-                }
-                Toast.makeText(this@McpHubActivity, R.string.mcp_testing, Toast.LENGTH_SHORT).show()
-                worker.execute {
-                    val result = remoteClient.probe(url, token)
-                    runOnUiThread {
-                        if (isDestroyed || isFinishing) return@runOnUiThread
-                        if (result.ok && result.toolNames.isNotEmpty()) {
-                            McpSessionStore.ensureCache(McpOnDemandCache.get(this@McpHubActivity))
-                                .put("manifest", preset.name, result.toolNames.joinToString("\n"))
-                        }
-                        if (result.error == "unauthorized") {
+                when {
+                    preset == McpConnectorPreset.NOTION -> startNotionOAuth()
+                    availability == McpPresetAvailability.OFFLINE_READY ->
+                        connectOfflinePreset(preset)
+                    else -> {
+                        val url = if (showUrl) urlInput.text.toString().trim()
+                        else presetConnectUrl(preset)
+                        if (!isValidMcpEndpoint(url)) {
                             Toast.makeText(
-                                this@McpHubActivity, R.string.mcp_state_auth_failed, Toast.LENGTH_LONG
+                                this@McpHubActivity, R.string.mcp_bad_url, Toast.LENGTH_LONG
                             ).show()
+                            return@setPositiveButton
                         }
-                        McpSessionStore.putConnector(
-                            McpConnectorState(
-                                preset = preset,
-                                url = url,
-                                token = token,
-                                connected = result.ok,
-                                toolCount = result.toolNames.size,
-                                lastError = !result.ok
-                            )
-                        )
-                        render()
+                        Toast.makeText(
+                            this@McpHubActivity, R.string.mcp_testing, Toast.LENGTH_SHORT
+                        ).show()
+                        worker.execute {
+                            val result = remoteClient.probe(url)
+                            runOnUiThread {
+                                if (isDestroyed || isFinishing) return@runOnUiThread
+                                if (result.ok && result.toolNames.isNotEmpty()) {
+                                    McpSessionStore.ensureCache(
+                                        McpOnDemandCache.get(this@McpHubActivity)
+                                    ).put("manifest", preset.name, result.toolNames.joinToString("\n"))
+                                }
+                                if (result.error == "unauthorized") {
+                                    Toast.makeText(
+                                        this@McpHubActivity,
+                                        R.string.mcp_state_auth_failed,
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                                McpSessionStore.putConnector(
+                                    McpConnectorState(
+                                        preset = preset,
+                                        url = url,
+                                        connected = result.ok,
+                                        toolCount = result.toolNames.size,
+                                        lastError = !result.ok
+                                    )
+                                )
+                                render()
+                            }
+                        }
                     }
                 }
             }
@@ -1305,12 +1452,36 @@ class McpHubActivity : PipSettingsPage() {
         if (existing != null) {
             builder.setNeutralButton(R.string.mcp_remove) { _, _ ->
                 McpSessionStore.removeConnector(preset)
+                McpOAuthStore.clear(preset)
                 McpSessionStore.ensureCache(McpOnDemandCache.get(this@McpHubActivity))
                     .remove("manifest", preset.name)
                 render()
             }
         }
         builder.show()
+    }
+
+    // Offline presets connect instantly on-device: Android Skills searches the
+    // bundled skill rules, the Obscura alternative fetches pages directly.
+    private fun connectOfflinePreset(preset: McpConnectorPreset) {
+        val tool = when (preset) {
+            McpConnectorPreset.ANDROID_SKILLS -> {
+                BundledSkills.setEnabled(this, true)
+                "search_skills"
+            }
+            else -> "fetch_url"
+        }
+        McpSessionStore.ensureCache(McpOnDemandCache.get(this))
+            .put("manifest", preset.name, tool)
+        McpSessionStore.putConnector(
+            McpConnectorState(
+                preset = preset,
+                url = "",
+                connected = true,
+                toolCount = 1
+            )
+        )
+        render()
     }
 
     private fun openHttps(url: String) {

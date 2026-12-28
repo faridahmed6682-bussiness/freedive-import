@@ -109,7 +109,16 @@
             android:stopWithTask="true" />
         <activity android:name=".ModelSettings" android:exported="false" android:theme="@style/PipTheme" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".WebAccountLogin" android:exported="false" android:theme="@style/PipTheme" android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".McpHubActivity" android:exported="false" android:theme="@style/PipTheme" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".McpHubActivity" android:exported="true" android:launchMode="singleTop" android:theme="@style/PipTheme" android:windowSoftInputMode="adjustResize">
+            <!-- OAuth callback for hosted MCP sign-in (Notion). The activity
+                 only accepts a code when it matches a fresh pending state. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="dev.freedive.control" android:pathPrefix="/oauth/notion" />
+            </intent-filter>
+        </activity>
         <service
             android:name=".SignInService"
             android:exported="false"

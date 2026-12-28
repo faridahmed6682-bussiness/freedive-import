@@ -19,7 +19,8 @@ private const val GITHUB_API_BASE = "https://api.github.com"
 // server). Same origin as the free lanes; pairing header auth.
 internal const val TAVILY_PROXY_URL = "$FREE_ORIGIN/api/free/mcp/tavily"
 
-internal fun isTavilyProxyUrl(url: String): Boolean = url.trim() == TAVILY_PROXY_URL
+internal fun isTavilyProxyUrl(url: String): Boolean =
+    url.trim() == TAVILY_PROXY_URL || url.trim() == mcpProxyUrl("/tavily/mcp")
 
 private val ownerRepoRegex = Regex("""^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$""")
 private val branchRegex = Regex("""^[A-Za-z0-9_./-]{1,128}$""")
@@ -27,9 +28,37 @@ private val workflowFileRegex = Regex("""^[A-Za-z0-9_.-]{1,100}\.ya?ml$""")
 
 // How a preset can honestly be connected from the phone. READY presets ship with a
 // working hosted URL and need no key; the others must say so instead of faking a connect.
+// No preset ever shows an API-key field: key-based services go through the
+// Cloudflare Worker proxy (worker/mcp-proxy), OAuth services sign in in the
+// browser, and offline presets run on-device.
 internal enum class McpPresetAvailability {
-    READY_NO_KEY, NEEDS_KEY, NEEDS_OAUTH, LOCAL_ONLY, CUSTOM
+    READY_NO_KEY, NEEDS_KEY, NEEDS_OAUTH, OAUTH_READY, OFFLINE_READY, PROXY_PENDING,
+    SETUP_PENDING, LOCAL_ONLY, CUSTOM
 }
+
+// Cloudflare Worker proxy base URL, e.g.
+// "https://freedive-mcp-proxy.<account>.workers.dev". Set after deploying
+// worker/mcp-proxy and adding TAVILY_API_KEY / EXA_API_KEY as Worker
+// secrets. The URL is not a secret; keys never ship in the APK.
+// Blank = proxy not deployed yet, and the app must say so honestly.
+internal const val MCP_PROXY_BASE_URL = ""
+
+internal fun mcpProxyUrl(route: String): String =
+    if (MCP_PROXY_BASE_URL.isBlank()) "" else MCP_PROXY_BASE_URL.trimEnd('/') + route
+
+// Google Workspace MCP needs the owner's own Google Cloud OAuth client
+// (personal-mode quick setup, "Use this client for an AI-powered agent").
+// Client ID is a public identifier, safe to ship once created; blank means
+// that one-time browser setup has not been done yet.
+internal const val GOOGLE_OAUTH_CLIENT_ID = ""
+
+internal val googleWorkspaceMcpEndpoints = listOf(
+    "https://gmailmcp.googleapis.com/mcp/v1self",
+    "https://drivemcp.googleapis.com/mcp/v1self",
+    "https://calendarmcp.googleapis.com/mcp/v1self",
+    "https://docsmcp.googleapis.com/mcp/v1self",
+    "https://sheetsmcp.googleapis.com/mcp/v1self"
+)
 
 internal enum class McpConnectorPreset(
     val title: String,
@@ -40,19 +69,29 @@ internal enum class McpConnectorPreset(
 ) {
     GITHUB("GitHub", R.string.mcp_connector_github_desc, "https://api.github.com", "github/github-mcp-server"),
     CONTEXT7("Context7", R.string.mcp_connector_context7_desc, "https://mcp.context7.com/mcp", "upstash/context7", McpPresetAvailability.READY_NO_KEY),
-    ANDROID_SKILLS("Android Skills", R.string.mcp_connector_android_skills_desc, "", "skydoves/android-skills-mcp", McpPresetAvailability.LOCAL_ONLY),
-    OBSCURA("Obscura Web Search", R.string.mcp_connector_obscura_desc, "", "h4ckf0r0day/obscura", McpPresetAvailability.LOCAL_ONLY),
+    ANDROID_SKILLS("Android Skills", R.string.mcp_connector_android_skills_desc, "", "skydoves/android-skills-mcp", McpPresetAvailability.OFFLINE_READY),
+    OBSCURA("Obscura Alternative", R.string.mcp_connector_obscura_desc, "", "h4ckf0r0day/obscura", McpPresetAvailability.OFFLINE_READY),
     BRAVE_SEARCH("Brave Search", R.string.mcp_connector_brave_desc, "", "", McpPresetAvailability.NEEDS_KEY),
-    // Tavily goes through the Website Builder server proxy: the API
-    // key is a server env secret there, never in this app, so there
-    // is no key field. The app presents its visitor pairing instead.
     TAVILY("Tavily Search", R.string.mcp_connector_tavily_desc, TAVILY_PROXY_URL, "", McpPresetAvailability.READY_NO_KEY),
     EXA("Exa Search", R.string.mcp_connector_exa_desc, "https://mcp.exa.ai/mcp", "", McpPresetAvailability.READY_NO_KEY),
-    NOTION("Notion", R.string.mcp_connector_notion_desc, "https://mcp.notion.com/mcp", "makenotion/notion-mcp-server", McpPresetAvailability.NEEDS_OAUTH),
-    GOOGLE_WORKSPACE("Google Workspace", R.string.mcp_connector_workspace_desc, "", "taylorwilsdon/google_workspace_mcp", McpPresetAvailability.NEEDS_OAUTH),
+    NOTION("Notion", R.string.mcp_connector_notion_desc, "https://mcp.notion.com/mcp", "makenotion/notion-mcp-server", McpPresetAvailability.OAUTH_READY),
+    GOOGLE_WORKSPACE("Google Workspace", R.string.mcp_connector_workspace_desc, "", "taylorwilsdon/google_workspace_mcp", McpPresetAvailability.SETUP_PENDING),
     SHIZUKU_TERMUX("Shizuku / Termux (Local)", R.string.mcp_connector_shizuku_desc, "http://127.0.0.1:8787/mcp", "shizzgar/shizuku-mcp", McpPresetAvailability.LOCAL_ONLY),
     CUSTOM("Custom MCP", R.string.mcp_connector_custom_desc, "", "")
 }
+
+internal fun effectiveAvailability(preset: McpConnectorPreset): McpPresetAvailability =
+    preset.availability
+
+// The URL a preset actually connects to. Tavily goes through a key-holding
+// proxy: the Cloudflare Worker once MCP_PROXY_BASE_URL is set, otherwise
+// the already-shipped server proxy. Never direct with an app-side key.
+internal fun presetConnectUrl(preset: McpConnectorPreset): String =
+    if (preset == McpConnectorPreset.TAVILY) {
+        mcpProxyUrl("/tavily/mcp").ifBlank { TAVILY_PROXY_URL }
+    } else {
+        preset.defaultUrl
+    }
 
 // Validates MCP endpoint URLs: HTTPS everywhere, or loopback HTTP (127.0.0.1) without a token.
 internal fun isValidMcpEndpoint(rawUrl: String, token: String = ""): Boolean {
@@ -414,11 +453,14 @@ internal class RemoteMcpClient(
             .apply {
                 if (sessionId != null) header("Mcp-Session-Id", sessionId)
                 if (isTavilyProxyUrl(url)) {
-                    // Proxy auth is the visitor pairing; a Tavily key
-                    // must never be sent from the app, so any stored
-                    // token is ignored for this URL.
-                    pairingHeader?.invoke()?.takeIf { it.isNotBlank() }
-                        ?.let { header("x-nexus-pairing", it) }
+                    // A Tavily key must never be sent from the app, so any
+                    // stored token is ignored for proxy URLs. The visitor
+                    // pairing header goes only to the server proxy, not to
+                    // the Cloudflare Worker route.
+                    if (url.trim() == TAVILY_PROXY_URL) {
+                        pairingHeader?.invoke()?.takeIf { it.isNotBlank() }
+                            ?.let { header("x-nexus-pairing", it) }
+                    }
                 } else if (token.isNotEmpty()) {
                     // Exa expects its key in x-api-key, not Authorization.
                     if (url.contains("mcp.exa.ai")) header("x-api-key", token)

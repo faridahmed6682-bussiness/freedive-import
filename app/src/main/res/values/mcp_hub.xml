@@ -103,14 +103,14 @@
     <string name="mcp_github_action_working">Updating GitHub…</string>
     <string name="mcp_github_chip_connect">Connect GitHub repo</string>
 
-    <string name="mcp_integrations_note">Context7 and Exa are ready to connect with no key. Others say honestly what they need. Tokens stay in memory only.</string>
+    <string name="mcp_integrations_note">No API key to paste anywhere. Context7 and Exa connect directly, Notion signs in in your browser, Android Skills and web fetch run offline on this phone. Tokens stay in memory only.</string>
     <string name="mcp_connector_github_desc">Inspect repos, commits, CI runs, and releases</string>
     <string name="mcp_connector_context7_desc">Fetch current official library documentation</string>
-    <string name="mcp_connector_android_skills_desc">On-demand Android &amp; Compose skills (skydoves/android-skills-mcp)</string>
-    <string name="mcp_connector_obscura_desc">Stealth web search &amp; fetch via Obscura (h4ckf0r0day/obscura)</string>
+    <string name="mcp_connector_android_skills_desc">Offline bundled Android &amp; app skills, searched on this phone</string>
+    <string name="mcp_connector_obscura_desc">Fetch web pages on-device; search runs via Exa/Tavily</string>
     <string name="mcp_connector_notion_desc">Search and update Notion pages and databases</string>
     <string name="mcp_connector_brave_desc">Live web search via Brave Search MCP</string>
-    <string name="mcp_connector_tavily_desc">Structured AI research search via Tavily MCP</string>
+    <string name="mcp_connector_tavily_desc">Structured AI research search via Tavily, key held by your proxy</string>
     <string name="mcp_connector_exa_desc">Semantic web search via Exa MCP</string>
     <string name="mcp_connector_workspace_desc">Gmail, Calendar, Drive, Docs and Sheets</string>
     <string name="mcp_connector_shizuku_desc">Local 127.0.0.1 Shizuku / Termux MCP bridge</string>
@@ -126,7 +126,7 @@
     <string name="mcp_state_auth_failed">Key rejected · check your API key</string>
     <string name="mcp_connect">Connect</string>
     <string name="mcp_preset_note_ready">Pre-configured by Freedive. Connecting lets chat send your question to this server. No key needed.</string>
-    <string name="mcp_preset_note_key">The server address is pre-configured. Paste your own free API key to connect. Connecting lets chat send your question to this server.</string>
+    <string name="mcp_preset_note_key">This service needs an API key, which Freedive never asks you to paste.</string>
     <string name="mcp_preset_note_custom">Connecting lets chat send your question to this server.</string>
     <string name="mcp_preset_note_shizuku">Local bridge on this phone (127.0.0.1:8787). Start it in Termux first, then connect.</string>
     <string name="mcp_state_unavailable_card">Unavailable card-free · no hosted server</string>
@@ -144,6 +144,17 @@
     <string name="mcp_save">Save</string>
     <string name="mcp_remove">Remove</string>
 
+    <string name="mcp_state_oauth_ready">Ready · tap to sign in in browser</string>
+    <string name="mcp_state_offline_ready">Ready · works offline on this phone</string>
+    <string name="mcp_state_proxy_pending">Proxy setup pending · no key needed in app</string>
+    <string name="mcp_state_setup_pending">One-time Google setup pending</string>
+    <string name="mcp_oauth_failed">Sign-in did not complete. Try Connect again.</string>
+    <string name="mcp_preset_note_proxy">Pre-configured through a proxy that holds the key as a server secret. Connecting lets chat send your question to Tavily through that proxy. No key in this app.</string>
+    <string name="mcp_preset_note_proxy_pending">Tavily needs an API key, so it runs through your own free Cloudflare proxy instead of asking for a key here. Deploy worker/mcp-proxy, add the key as a Worker secret, set the proxy URL in the app build, and this becomes one-tap. Until then it cannot connect.</string>
+    <string name="mcp_preset_note_notion">Sign in to Notion in your browser; Freedive never sees your password and no key is pasted. Chat can then search your Notion (read-only) when you mention Notion. The token stays in memory only.</string>
+    <string name="mcp_preset_note_google">Google needs your own free OAuth client first: Google Cloud Personal mode onboarding, Android type, package dev.freedive.control, marked for AI agents. Only the public Client ID goes in the app build; no secret, no key field. Until that one-time browser setup is done this cannot connect.</string>
+    <string name="mcp_preset_note_android_skills">Runs fully offline: searches the bundled Android and app skill rules already on this phone. Nothing leaves the device.</string>
+    <string name="mcp_preset_note_obscura">Obscura itself only runs on a PC/server, so Freedive uses an on-device alternative: direct web-page fetch here, with search through Exa/Tavily when connected. Not a stealth browser.</string>
     <string name="mcp_local_note">Runs only on this phone (127.0.0.1) with an ephemeral pairing token. No PC, no shell access, off by default.</string>
     <string name="mcp_local_stopped">Server stopped</string>
     <string name="mcp_local_running">Listening on %1$s</string>

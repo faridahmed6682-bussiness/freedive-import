@@ -86,14 +86,14 @@
     <string name="mcp_github_action_working">正在更新 GitHub…</string>
     <string name="mcp_github_chip_connect">连接 GitHub 仓库</string>
 
-    <string name="mcp_integrations_note">可选的远程 MCP 服务默认关闭，连接后启用。令牌仅保存在内存中。</string>
+    <string name="mcp_integrations_note">无需粘贴任何 API 密钥。Context7 与 Exa 直接连接，Notion 在浏览器登录，Android Skills 与网页抓取在本机离线运行。令牌仅保存在内存中。</string>
     <string name="mcp_connector_github_desc">查看仓库、提交、CI 运行和发布</string>
     <string name="mcp_connector_context7_desc">获取最新官方库文档</string>
-    <string name="mcp_connector_android_skills_desc">按需加载 Android 与 Compose 技能（skydoves/android-skills-mcp）</string>
-    <string name="mcp_connector_obscura_desc">通过 Obscura 进行网页搜索与抓取（h4ckf0r0day/obscura）</string>
+    <string name="mcp_connector_android_skills_desc">离线内置 Android 与应用技能，在本机搜索</string>
+    <string name="mcp_connector_obscura_desc">在本机抓取网页；搜索通过 Exa/Tavily</string>
     <string name="mcp_connector_notion_desc">搜索并更新 Notion 页面和数据库</string>
     <string name="mcp_connector_brave_desc">通过 Brave Search MCP 实时搜索</string>
-    <string name="mcp_connector_tavily_desc">通过 Tavily MCP 结构化研究搜索</string>
+    <string name="mcp_connector_tavily_desc">通过 Tavily 结构化研究搜索，密钥由你的代理保管</string>
     <string name="mcp_connector_exa_desc">通过 Exa MCP 语义网页搜索</string>
     <string name="mcp_connector_workspace_desc">Gmail、日历、云端硬盘、文档和表格</string>
     <string name="mcp_connector_shizuku_desc">本地 127.0.0.1 Shizuku / Termux MCP 桥接</string>
@@ -109,7 +109,7 @@
     <string name="mcp_state_auth_failed">密钥被拒绝 · 请检查 API 密钥</string>
     <string name="mcp_connect">连接</string>
     <string name="mcp_preset_note_ready">已由 Freedive 预先配置。连接后聊天可把你的问题发送到此服务器。无需密钥。</string>
-    <string name="mcp_preset_note_key">服务器地址已预先配置。粘贴你自己的免费 API 密钥即可连接。连接后聊天可把你的问题发送到此服务器。</string>
+    <string name="mcp_preset_note_key">此服务需要 API 密钥，Freedive 不会让你粘贴。</string>
     <string name="mcp_preset_note_oauth">此服务仅支持 OAuth 登录，Freedive 暂不支持，今天无法连接。</string>
     <string name="mcp_preset_note_local">此工具没有托管服务器，只能在本地运行（PC/Termux），今天无法在此连接。</string>
     <string name="mcp_preset_note_brave">Brave 没有托管 MCP 服务器，且 API 密钥需要付款卡，无法免卡连接。</string>

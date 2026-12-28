@@ -116,8 +116,16 @@ class McpHubAndGitHubTest {
         assertFalse(isTavilyProxyUrl("https://mcp.tavily.com/mcp"))
         assertEquals(McpPresetAvailability.READY_NO_KEY, McpConnectorPreset.CONTEXT7.availability)
         assertEquals(McpPresetAvailability.READY_NO_KEY, McpConnectorPreset.EXA.availability)
+        // No key field anywhere: Tavily runs through the key-holding proxy
+        // (Cloudflare Worker once deployed), Notion signs in via OAuth,
+        // skills/fetch run offline, Google waits for one-time OAuth setup.
         assertEquals(McpPresetAvailability.READY_NO_KEY, McpConnectorPreset.TAVILY.availability)
-        assertEquals(McpPresetAvailability.NEEDS_OAUTH, McpConnectorPreset.NOTION.availability)
+        assertEquals(TAVILY_PROXY_URL, presetConnectUrl(McpConnectorPreset.TAVILY))
+        assertEquals(McpPresetAvailability.OAUTH_READY, McpConnectorPreset.NOTION.availability)
+        assertEquals(McpPresetAvailability.OFFLINE_READY, McpConnectorPreset.ANDROID_SKILLS.availability)
+        assertEquals(McpPresetAvailability.OFFLINE_READY, McpConnectorPreset.OBSCURA.availability)
+        assertEquals(McpPresetAvailability.SETUP_PENDING, McpConnectorPreset.GOOGLE_WORKSPACE.availability)
+        assertTrue(googleWorkspaceMcpEndpoints.all { it.startsWith("https://") && it.endsWith("/mcp/v1self") })
         assertFalse(isValidMcpEndpoint("https://mcp.tavily.com/mcp?tavilyApiKey=secret", ""))
     }
 

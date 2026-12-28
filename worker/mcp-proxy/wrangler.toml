@@ -1,0 +1,25 @@
+name = "freedive-mcp-proxy"
+main = "src/index.js"
+compatibility_date = "2026-12-28"
+workers_dev = true
+
+# Per-IP rate limit (free plan). 20 requests/minute per route per IP.
+[[ratelimits]]
+name = "RATE_LIMITER"
+namespace_id = "1001"
+simple = { limit = 20, period = 60 }
+
+# Secrets are NOT stored here. Set them once with:
+#   npx wrangler secret put TAVILY_API_KEY
+#   npx wrangler secret put EXA_API_KEY
+# or in the Cloudflare dashboard: Workers & Pages > freedive-mcp-proxy >
+# Settings > Variables and Secrets. Never commit key values to this repo.
+
+# Daily budget counter (bounds free-quota burn from the public proxy URL).
+[[durable_objects.bindings]]
+name = "BUDGET"
+class_name = "BudgetCounter"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["BudgetCounter"]

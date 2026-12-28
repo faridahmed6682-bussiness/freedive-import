@@ -73,7 +73,7 @@ internal fun selectOnDemandMcpTools(
         if (fetchKeywords.containsMatchIn(clean)) tools.add(OnDemandMcpTool.FETCH_URL)
         // One search preset is enough: keyless Exa first, then Tavily.
         // Personal searches (my notes/memory) never leave the phone.
-        if (!personalSearch) for (p in listOf(McpConnectorPreset.EXA, McpConnectorPreset.TAVILY, McpConnectorPreset.BRAVE_SEARCH, McpConnectorPreset.OBSCURA)) {
+        if (!personalSearch) for (p in listOf(McpConnectorPreset.EXA, McpConnectorPreset.TAVILY, McpConnectorPreset.OBSCURA)) {
             if (p in connectedPresets) {
                 presets.add(p)
                 break
@@ -336,7 +336,9 @@ internal fun extractMemorySave(goal: String): Pair<String, String>? {
 internal val presetToolAllowlist: Map<McpConnectorPreset, List<String>> = mapOf(
     McpConnectorPreset.CONTEXT7 to listOf("resolve-library-id", "query-docs"),
     McpConnectorPreset.EXA to listOf("web_search_exa", "web_fetch_exa"),
-    McpConnectorPreset.TAVILY to listOf("tavily-search", "tavily-extract", "tavily_search", "tavily_extract")
+    McpConnectorPreset.TAVILY to listOf("tavily-search", "tavily-extract", "tavily_search", "tavily_extract"),
+    // Notion read-only search only; page writes never run automatically.
+    McpConnectorPreset.NOTION to listOf("notion-search", "notion-ai-search")
 )
 
 internal fun extractLibraryName(goal: String): String {
@@ -495,8 +497,11 @@ internal object McpChatContextRunner {
                 var called = 0
                 for (preset in presets) {
                     if (preset == McpConnectorPreset.GITHUB || called >= MAX_CHAT_REMOTE_PRESETS) continue
+                    // Offline presets already ran locally (skills search / page
+                    // fetch above); they have no remote endpoint to call.
+                    if (preset.availability == McpPresetAvailability.OFFLINE_READY) continue
                     val state = McpSessionStore.connector(preset) ?: continue
-                    if (!state.connected) continue
+                    if (!state.connected || state.url.isBlank()) continue
                     val cachedTools = cache?.get("manifest", preset.name)
                         ?.lineSequence()
                         ?.map { it.trim() }
@@ -508,7 +513,7 @@ internal object McpChatContextRunner {
                     // no app-side key, even if an old in-memory state
                     // still carries a direct URL/token.
                     val callUrl = if (preset == McpConnectorPreset.TAVILY) {
-                        McpConnectorPreset.TAVILY.defaultUrl
+                        presetConnectUrl(preset)
                     } else state.url
                     val callToken = if (preset == McpConnectorPreset.TAVILY) "" else state.token
                     var callRes = remoteClient.callTool(

@@ -1,0 +1,162 @@
+// Freedive MCP proxy (Cloudflare Worker, free plan).
+//
+// Purpose: the Android app must never ship or ask for Tavily/Exa API keys.
+// Keys live only as Worker secrets (TAVILY_API_KEY / EXA_API_KEY) and are
+// injected here, server-side. The app talks to:
+//   POST /tavily/mcp   -> https://mcp.tavily.com/mcp   (Authorization: Bearer)
+//   POST /exa/mcp      -> https://mcp.exa.ai/mcp       (x-api-key)
+//
+// Abuse controls (the proxy URL is public once it ships in the APK, so this
+// is deliberately narrow):
+//   - POST only, 64 KB body cap, JSON-RPC method allowlist
+//   - tools/call restricted to read-only search/fetch tools
+//   - result counts clamped, client auth headers stripped
+//   - per-IP rate limit binding when configured (see wrangler.toml)
+// Residual risk: anyone who extracts the URL can spend the owner's free
+// quota up to the rate limit. Rotate the provider key if that happens.
+
+const MAX_BODY_BYTES = 32 * 1024;
+
+const ROUTES = {
+  "/tavily/mcp": {
+    upstream: "https://mcp.tavily.com/mcp",
+    secretName: "TAVILY_API_KEY",
+    authHeader: (key) => ["Authorization", `Bearer ${key}`],
+    tools: new Set(["tavily-search", "tavily-extract", "tavily_search", "tavily_extract"]),
+    clamp: (args) => {
+      if (typeof args.query === "string") args.query = args.query.slice(0, 400);
+      if (Array.isArray(args.urls)) args.urls = args.urls.slice(0, 3);
+      if (typeof args.max_results === "number") {
+        args.max_results = Math.min(Math.max(1, args.max_results), 5);
+      }
+      if (args.search_depth && args.search_depth !== "basic") args.search_depth = "basic";
+    },
+  },
+  "/exa/mcp": {
+    upstream: "https://mcp.exa.ai/mcp?tools=web_search_exa,web_fetch_exa",
+    secretName: "EXA_API_KEY",
+    authHeader: (key) => ["x-api-key", key],
+    tools: new Set(["web_search_exa", "web_fetch_exa"]),
+    clamp: (args) => {
+      if (typeof args.query === "string") args.query = args.query.slice(0, 400);
+      if (typeof args.objective === "string") args.objective = args.objective.slice(0, 400);
+      if (Array.isArray(args.urls)) args.urls = args.urls.slice(0, 3);
+      if (typeof args.numResults === "number") {
+        args.numResults = Math.min(Math.max(1, args.numResults), 5);
+      }
+    },
+  },
+};
+
+const ALLOWED_METHODS = new Set([
+  "initialize",
+  "notifications/initialized",
+  "tools/list",
+  "tools/call",
+  "ping",
+]);
+
+function jsonError(status, message) {
+  return new Response(
+    JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32000, message } }),
+    { status, headers: { "content-type": "application/json" } }
+  );
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+
+    if (url.pathname === "/health") {
+      return new Response(JSON.stringify({ ok: true }), {
+        headers: { "content-type": "application/json" },
+      });
+    }
+
+    const route = ROUTES[url.pathname];
+    if (!route) return jsonError(404, "unknown route");
+    if (url.search) return jsonError(400, "query params not allowed");
+    if (request.method !== "POST") return jsonError(405, "POST only");
+
+    const secret = env[route.secretName];
+    if (!secret) return jsonError(503, "proxy secret not configured");
+
+    if (env.RATE_LIMITER) {
+      const ip = request.headers.get("cf-connecting-ip") || "unknown";
+      const { success } = await env.RATE_LIMITER.limit({ key: `${url.pathname}:${ip}` });
+      if (!success) return jsonError(429, "rate limited");
+    }
+
+    const declared = Number(request.headers.get("content-length") || 0);
+    if (declared > MAX_BODY_BYTES) return jsonError(413, "body too large");
+    const raw = await request.text();
+    if (raw.length > MAX_BODY_BYTES) return jsonError(413, "body too large");
+
+    let payload;
+    try {
+      payload = JSON.parse(raw);
+    } catch {
+      return jsonError(400, "invalid JSON");
+    }
+    if (!payload || typeof payload.method !== "string" || !ALLOWED_METHODS.has(payload.method)) {
+      return jsonError(403, "method not allowed");
+    }
+    if (payload.method === "tools/call") {
+      const name = payload.params?.name;
+      if (!route.tools.has(name)) return jsonError(403, "tool not allowed");
+      const args = payload.params.arguments;
+      if (args && typeof args === "object") route.clamp(args);
+      // Daily budget (Durable Object) bounds quota burn from the public
+      // proxy URL. Only tools/call spends provider credits. If the binding
+      // is absent (dashboard paste deploy), the rate limit still applies.
+      if (env.BUDGET) {
+        const stub = env.BUDGET.get(env.BUDGET.idFromName(url.pathname));
+        const day = new Date().toISOString().slice(0, 10);
+        const res = await stub.fetch(`https://budget/spend?day=${day}&limit=30`);
+        if (!res.ok) return jsonError(429, "daily proxy budget reached");
+      }
+    }
+
+    const headers = new Headers();
+    headers.set("content-type", "application/json");
+    headers.set("accept", "application/json, text/event-stream");
+    const protocol = request.headers.get("mcp-protocol-version");
+    if (protocol) headers.set("mcp-protocol-version", protocol);
+    const session = request.headers.get("mcp-session-id");
+    if (session) headers.set("mcp-session-id", session);
+    const [authName, authValue] = route.authHeader(secret);
+    headers.set(authName, authValue);
+
+    const upstream = await fetch(route.upstream, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+    });
+
+    const out = new Headers();
+    const contentType = upstream.headers.get("content-type");
+    if (contentType) out.set("content-type", contentType);
+    const upstreamSession = upstream.headers.get("mcp-session-id");
+    if (upstreamSession) out.set("mcp-session-id", upstreamSession);
+    return new Response(upstream.body, { status: upstream.status, headers: out });
+  },
+};
+
+// One counter per route per UTC day. SQLite-backed Durable Objects are on
+// the Workers Free plan; KV would be too eventually-consistent for this.
+export class BudgetCounter {
+  constructor(state) {
+    this.state = state;
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    const day = url.searchParams.get("day") || "";
+    const limit = Number(url.searchParams.get("limit") || 30);
+    const key = `count:${day}`;
+    const current = (await this.state.storage.get(key)) || 0;
+    if (current >= limit) return new Response("budget reached", { status: 429 });
+    await this.state.storage.put(key, current + 1);
+    return new Response("ok");
+  }
+}
