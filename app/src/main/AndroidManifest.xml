@@ -116,8 +116,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <!-- Custom-scheme OAuth redirect has no host by design; not an App Link. -->
-                <data android:scheme="dev.freedive.control" android:pathPrefix="/oauth/notion" tools:ignore="AppLinkUrlError" />
+                <data android:scheme="dev.freedive.control" />
             </intent-filter>
         </activity>
         <service

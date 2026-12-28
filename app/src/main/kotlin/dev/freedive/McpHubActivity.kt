@@ -86,7 +86,7 @@ class McpHubActivity : PipSettingsPage() {
     // ignored so another app cannot inject a code.
     private fun handleOAuthCallback(intent: Intent?): Boolean {
         val data = intent?.data ?: return false
-        if (data.scheme != "dev.freedive.control" || data.path != "/oauth/notion") return false
+        if (data.scheme != "dev.freedive.control" || !data.host.isNullOrEmpty() || data.path != "/oauth/notion") return false
         val pending = McpOAuthStore.pending ?: return true
         val code = data.getQueryParameter("code").orEmpty()
         val state = data.getQueryParameter("state").orEmpty()
