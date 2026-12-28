@@ -206,11 +206,23 @@ class McpOnDemandCacheTest {
                     .body(body.toResponseBody("application/json".toMediaType()))
                     .build()
             }.build()
-            cache.put("manifest", McpConnectorPreset.ANDROID_SKILLS.name, "delete_all\nsearch_skills")
+            // Android Skills is offline-only (bundled rules, no hosted
+            // endpoint), so it must never be called remotely from chat.
+            // The read-only remote leg is exercised via Context7 instead.
+            cache.put("manifest", McpConnectorPreset.CONTEXT7.name, "resolve-library-id\nquery-docs")
             McpSessionStore.putConnector(
                 McpConnectorState(
                     preset = McpConnectorPreset.ANDROID_SKILLS,
-                    url = "https://skills.example.com/mcp",
+                    url = "",
+                    token = "",
+                    connected = true,
+                    toolCount = 2
+                )
+            )
+            McpSessionStore.putConnector(
+                McpConnectorState(
+                    preset = McpConnectorPreset.CONTEXT7,
+                    url = "https://mcp.context7.com/mcp",
                     token = "",
                     connected = true,
                     toolCount = 2
@@ -235,18 +247,22 @@ class McpOnDemandCacheTest {
                     remoteClient = RemoteMcpClient(fakeHttp),
                     cache = cache,
                     memory = mem,
-                    connectedPresets = setOf(McpConnectorPreset.ANDROID_SKILLS)
+                    connectedPresets = setOf(
+                        McpConnectorPreset.ANDROID_SKILLS,
+                        McpConnectorPreset.CONTEXT7
+                    )
                 )
                 assertNotNull(skillCtx)
                 assertEquals(1, skillCtx!!.getJSONArray("skills").length())
                 assertEquals(1, skillCtx.getJSONArray("remoteResults").length())
-                assertEquals("search_skills", skillCtx.getJSONArray("remoteResults").getJSONObject(0).getString("tool"))
+                assertEquals("resolve-library-id", skillCtx.getJSONArray("remoteResults").getJSONObject(0).getString("tool"))
 
                 val turn = AgentTurn("How to use Compose skill", null, emptyList(), emptyList(), standalone = true, chatOnly = true, mcpContext = skillCtx)
                 val messages = turn.messages(ModelProvider.OPENAI)
                 assertTrue(messages.toString().contains("mcpContext"))
             } finally {
                 McpSessionStore.removeConnector(McpConnectorPreset.ANDROID_SKILLS)
+                McpSessionStore.removeConnector(McpConnectorPreset.CONTEXT7)
             }
         } finally {
             dir.deleteRecursively()
