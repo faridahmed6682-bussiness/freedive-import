@@ -11,6 +11,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.SocketTimeoutException
 import java.net.URLDecoder
+import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -31,7 +32,13 @@ internal fun loginCallback(request: String, state: String, route: String = CALLB
     }
     // OpenRouter omits state on denial. Only its one-time URL may cancel without state.
     if (route != CALLBACK_PATH && "state" !in params && "code" !in params && params["error"] == "access_denied") return null
-    require(params["state"] == state)
+    val receivedState = params["state"]
+    require(
+        receivedState != null && MessageDigest.isEqual(
+            receivedState.toByteArray(Charsets.UTF_8),
+            state.toByteArray(Charsets.UTF_8)
+        )
+    )
     if ("error" in params) return null
     val code = requireNotNull(params["code"])
     require(code.length in 1..4096 && code.all { it in '!'..'~' })

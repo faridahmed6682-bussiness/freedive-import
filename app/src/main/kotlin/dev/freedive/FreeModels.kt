@@ -195,8 +195,9 @@ private fun checkPairing(pairing: FreePairing): Triple<Boolean, Boolean, Boolean
 private fun mintPairing(context: Context): FreePairing {
     val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     val failures = prefs.getInt(PREF_MINT_FAILURES, 0)
-    val waitMs = freeMintBackoffMs(failures) -
-        (System.currentTimeMillis() - prefs.getLong(PREF_MINT_LAST_MS, 0L))
+    val lastMs = prefs.getLong(PREF_MINT_LAST_MS, 0L)
+    val elapsedMs = System.currentTimeMillis() - lastMs
+    val waitMs = if (elapsedMs < 0L) 0L else freeMintBackoffMs(failures) - elapsedMs
     if (waitMs > 0) throw FreeModelFailure("free pairing backoff")
     prefs.edit { putLong(PREF_MINT_LAST_MS, System.currentTimeMillis()) }
     try {
@@ -314,8 +315,12 @@ internal class FreeLaneInterceptor(
             val laneStartedMs = System.currentTimeMillis()
             // An IOException here means the dispatched request may already have
             // been processed: report it, never retry it on another lane.
-            val response = chain.withReadTimeout(readMs.toInt(), TimeUnit.MILLISECONDS)
-                .proceed(request)
+            val response = try {
+                chain.withReadTimeout(readMs.toInt(), TimeUnit.MILLISECONDS).proceed(request)
+            } catch (io: IOException) {
+                last?.close()
+                throw io
+            }
             if (response.code == 200) {
                 health.recordSuccess(lane.id, System.currentTimeMillis() - laneStartedMs)
                 last?.close()

@@ -27,6 +27,10 @@ internal fun isValidEmailRecipient(raw: String): Boolean {
     val to = raw.trim()
     if (to != raw || to.length !in 3..254) return false
     if (to.any { it.isWhitespace() || it in ",;<>()[]\"\\" }) return false
+    val local = to.substringBefore('@', "")
+    if (local.isEmpty() || local.length > 64 || local.startsWith('.') || local.endsWith('.') || ".." in local) {
+        return false
+    }
     return emailRecipientRegex.matches(to)
 }
 
@@ -122,6 +126,8 @@ internal class GmailSendClient(
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(25, TimeUnit.SECONDS)
         .followRedirects(false)
         .followSslRedirects(false)
         .build()
@@ -130,6 +136,12 @@ internal class GmailSendClient(
     fun send(accessToken: String, proposal: AgentAction.EmailSend): GmailSendResult {
         if (accessToken.isBlank()) return GmailSendResult.Error("not_connected")
         if (!isValidEmailRecipient(proposal.to)) return GmailSendResult.Error("invalid_recipient")
+        if (!validDraftPart(proposal.subject, subject = true) || !validDraftPart(proposal.body, subject = false)) {
+            return GmailSendResult.Error("invalid_content")
+        }
+        if (containsGitHubSecretLeak(proposal.subject) || containsGitHubSecretLeak(proposal.body)) {
+            return GmailSendResult.Error("secret_detected")
+        }
         val payload = JSONObject()
             .put("raw", gmailRawBase64Url(proposal.to, proposal.subject, proposal.body))
             .toString()

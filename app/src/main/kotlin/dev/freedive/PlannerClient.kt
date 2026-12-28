@@ -74,7 +74,8 @@ internal class PlannerConfig(
     val account: ProviderAccount? = null,
     val effort: String? = null,
     val catalogImages: ImageSupport = ImageSupport.UNKNOWN,
-    val keyPool: ApiKeyPool? = null
+    val keyPool: ApiKeyPool? = null,
+    val autoGeminiTier: Boolean = false
 ) {
     val phone get() = provider == ModelProvider.PHONE
     val imageSupport = provider.imageSupport(model, catalogImages)
@@ -164,7 +165,13 @@ internal fun HttpURLConnection.providerError(account: Boolean): PlannerError {
     return providerError(status, errorStream, account)
 }
 
-private fun providerError(status: Int, stream: InputStream?, account: Boolean): PlannerError {
+private data class ProviderErrorInfo(
+    val error: PlannerError,
+    val code: String?,
+    val detailReason: String?
+)
+
+private fun providerErrorInfo(status: Int, stream: InputStream?, account: Boolean): ProviderErrorInfo {
     val json = try {
         stream?.use {
             stream.boundedBytes(16 * 1024)?.let { checkedObject(it.decodeToString(throwOnInvalidSequence = true)) }
@@ -173,9 +180,32 @@ private fun providerError(status: Int, stream: InputStream?, account: Boolean): 
         null
     }
     val error = json?.optJSONObject("error")
-    val code = error?.optString("code") ?: json?.opt("error") as? String
-    return providerError(status, code, account, error?.optJSONObject("metadata")?.optString("reason"))
+    val code = error?.optString("code")?.takeIf { it.isNotEmpty() } ?: json?.opt("error") as? String
+    val budgetReason = error?.optJSONObject("metadata")?.optString("reason")
+    val detailReason = error?.optJSONArray("details")?.let { details ->
+        (0 until details.length()).firstNotNullOfOrNull { idx ->
+            details.optJSONObject(idx)?.optString("reason")?.takeIf { it.isNotEmpty() }
+        }
+    }
+    return ProviderErrorInfo(providerError(status, code, account, budgetReason), code, detailReason)
 }
+
+private fun providerError(status: Int, stream: InputStream?, account: Boolean): PlannerError =
+    providerErrorInfo(status, stream, account).error
+
+private fun isInvalidGoogleKey(provider: ModelProvider, httpCode: Int, info: ProviderErrorInfo): Boolean =
+    provider == ModelProvider.GEMINI && httpCode == 400 &&
+        (info.detailReason == "API_KEY_INVALID" ||
+            info.code.equals("API_KEY_INVALID", ignoreCase = true) ||
+            info.code.equals("invalid_api_key", ignoreCase = true))
+
+private fun canFallbackGeminiModel(provider: ModelProvider, httpCode: Int, error: PlannerError): Boolean =
+    provider == ModelProvider.GEMINI && (
+        error == PlannerError.LIMIT ||
+            error == PlannerError.TEMPORARY ||
+            httpCode == 404 ||
+            (httpCode == 403 && error == PlannerError.RESTRICTED)
+        )
 
 internal fun InputStream.boundedBytes(limit: Int, cancelled: () -> Boolean = { false }): ByteArray? {
     val buffer = ByteArrayOutputStream()
@@ -391,35 +421,116 @@ internal class PlannerClient(
             .apply { if (credential.isNotEmpty()) header("Authorization", "Bearer $credential") }
     }
 
-    private fun <T> fetchWithKeyRotation(makeRequest: (String?) -> Request, consume: (Response) -> T): T {
+    private fun <T> fetchWithKeyRotation(
+        makeRequest: (String?) -> Request,
+        consume: (Response) -> T,
+        model: String = "",
+        maxAttempts: Int = MAX_KEY_ATTEMPTS_PER_REQUEST
+    ): T {
         val pool = config.keyPool
         if (config.account != null || pool == null || pool.size <= 1) {
             return fetch(makeRequest(null), consume)
         }
         val attempted = mutableSetOf<String>()
-        var key = pool.nextKey(attempted) ?: throw ProviderFailure(PlannerError.LIMIT)
+        var key = pool.nextKey(attempted, model) ?: throw ProviderFailure(PlannerError.LIMIT)
+        var attempts = 0
         while (true) {
             stopped.get()?.let { throw ProviderFailure(it) }
             attempted.add(key)
+            attempts++
             val call = transport.call(makeRequest(key), config.provider)
             active.set(call)
             stopped.get()?.let { throw ProviderFailure(it) }
             val (rotatable, reason) = call.execute().use { response ->
                 if (response.code == 200) {
-                    pool.recordSuccess(key)
+                    pool.recordSuccess(key, model)
                     return consume(response)
                 }
-                val err = providerError(response.code, response.body.byteStream(), account = false)
-                val canRotate = response.code == 401 || response.code == 429 ||
-                    (response.code == 402 && err == PlannerError.LIMIT)
-                if (canRotate) pool.recordFailure(key, response.code)
-                canRotate to err
+                val info = providerErrorInfo(response.code, response.body.byteStream(), account = false)
+                val googleBadKey = isInvalidGoogleKey(config.provider, response.code, info)
+                val canRotate = response.code == 401 || googleBadKey || response.code == 429 ||
+                    (response.code == 402 && info.error == PlannerError.LIMIT)
+                if (googleBadKey) pool.recordInvalidKey(key)
+                else if (canRotate) pool.recordFailure(key, response.code, model)
+                canRotate to if (googleBadKey) PlannerError.KEY else info.error
             }
-            if (!rotatable || stopped.get() != null) {
+            if (!rotatable || stopped.get() != null || attempts >= maxAttempts) {
                 throw ProviderFailure(reason)
             }
-            key = pool.nextKey(attempted) ?: throw ProviderFailure(reason)
+            key = pool.nextKey(attempted, model) ?: throw ProviderFailure(reason)
         }
+    }
+
+    private fun <T> fetchWithKeyAndModelFallback(
+        primaryModel: String,
+        autoTier: Boolean,
+        strongTask: Boolean,
+        makeRequest: (model: String, tokenOverride: String?) -> Request,
+        consume: (Response) -> T
+    ): T {
+        val models = config.provider.fallbackModels(primaryModel, autoTier = autoTier, strongTask = strongTask)
+        val pool = config.keyPool
+        val usePool = config.account == null && pool != null && pool.size > 1
+        if (models.size <= 1) {
+            return fetchWithKeyRotation(
+                makeRequest = { token -> makeRequest(primaryModel, token) },
+                consume = consume,
+                model = "",
+                maxAttempts = MAX_KEY_ATTEMPTS_PER_REQUEST
+            )
+        }
+        val maxPerModel = 5
+        val maxTotal = 16
+        var totalAttempts = 0
+        var lastError = if (usePool) PlannerError.LIMIT else PlannerError.HTTP
+        for ((index, candidateModel) in models.withIndex()) {
+            stopped.get()?.let { throw ProviderFailure(it) }
+            val attempted = mutableSetOf<String>()
+            val hasMoreModels = index < models.lastIndex
+            var modelAttempts = 0
+            while (totalAttempts < maxTotal && modelAttempts < maxPerModel) {
+                val key = if (usePool) pool!!.nextKey(attempted, candidateModel) else null
+                if (usePool && key == null) break
+                if (key != null) attempted.add(key)
+                totalAttempts++
+                modelAttempts++
+                val call = transport.call(makeRequest(candidateModel, key), config.provider)
+                active.set(call)
+                stopped.get()?.let { throw ProviderFailure(it) }
+                val outcome = call.execute().use { response ->
+                    if (response.code == 200) {
+                        if (key != null) pool!!.recordSuccess(key, candidateModel)
+                        return consume(response)
+                    }
+                    val info = providerErrorInfo(response.code, response.body.byteStream(), config.account != null)
+                    val googleBadKey = isInvalidGoogleKey(config.provider, response.code, info)
+                    val err = if (googleBadKey) PlannerError.KEY else info.error
+                    val canRotate = usePool && (
+                        response.code == 401 || googleBadKey || response.code == 429 ||
+                            (response.code == 402 && info.error == PlannerError.LIMIT)
+                        )
+                    if (key != null) {
+                        if (googleBadKey) pool!!.recordInvalidKey(key)
+                        else if (canRotate) pool!!.recordFailure(key, response.code, candidateModel)
+                    }
+                    Triple(canRotate, canFallbackGeminiModel(config.provider, response.code, err), err)
+                }
+                val (canRotate, canFallback, err) = outcome
+                lastError = err
+                if (stopped.get() != null) throw ProviderFailure(stopped.get()!!)
+                if (canRotate && modelAttempts < maxPerModel && totalAttempts < maxTotal) {
+                    continue
+                }
+                if (canFallback && hasMoreModels && totalAttempts < maxTotal) {
+                    break
+                }
+                throw ProviderFailure(err)
+            }
+            if (!hasMoreModels || totalAttempts >= maxTotal) {
+                throw ProviderFailure(lastError)
+            }
+        }
+        throw ProviderFailure(lastError)
     }
 
     private fun <T> fetch(request: Request, consume: (Response) -> T): T {
@@ -452,16 +563,25 @@ internal class PlannerClient(
         delta: ((String) -> Unit)?
     ): PlannerResult {
         PipTiming.mark("prepare_request")
-        val body = plannerBody(config.model, goal, labels, config.noThinking, config.provider, turn, config.effort)
+        val primaryBody = plannerBody(config.model, goal, labels, config.noThinking, config.provider, turn, config.effort)
         val limit = if (turn?.frame != null) 768 else if (turn != null) 64 else 24
-        if (body.size > limit * 1024) return PlannerResult(error = PlannerError.INPUT_LIMIT)
+        if (primaryBody.size > limit * 1024) return PlannerResult(error = PlannerError.INPUT_LIMIT)
         val mode = config.responsesMode
         val streaming = if (mode == null) turn != null else mode == ResponsesMode.STREAM
         // Refreshing an account credential can outlive the queued screenshot.
         if (turn?.frame?.fresh() == false) return PlannerResult(error = PlannerError.EXPIRED_IMAGE)
         PipTiming.mark("request_start")
-        val result = fetchWithKeyRotation(
-            makeRequest = { token ->
+        val strongTask = isStrongTask(goal, turn)
+        val result = fetchWithKeyAndModelFallback(
+            primaryModel = config.model,
+            autoTier = config.autoGeminiTier,
+            strongTask = strongTask,
+            makeRequest = { modelName, token ->
+                val body = if (modelName == config.model || modelName == config.model.removePrefix("models/")) {
+                    primaryBody
+                } else {
+                    plannerBody(modelName, goal, labels, config.noThinking, config.provider, turn, config.effort)
+                }
                 requestBuilder(endpoint, streaming, tokenOverride = token)
                     .post(body.requestBody(turn?.frame))
                     .build()

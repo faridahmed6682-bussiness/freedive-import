@@ -82,4 +82,22 @@
     <string name="model_other_options">其他连接方式</string>
     <string name="model_expanded">已展开</string>
     <string name="model_collapsed">已收起</string>
+    <string name="model_save_encrypted">加密保存在本机（重启后保留）</string>
+    <string name="model_saved_count">已保存 %1$d 个</string>
+    <string name="model_use_free_default">使用免费模型：%1$s</string>
+    <string name="model_gemini_fallback_note">遇到限额或错误时，Gemini 会自动在免费 Gemini 模型与已保存密钥间回退。</string>
+    <string name="model_save_and_use">保存并使用</string>
+    <string name="model_gmail_accounts">Gmail 账户（跨账户轮换）</string>
+    <string name="model_gmail_rotation_hint">按顺序交叉轮换：账户 1 第 1 个 → 账户 2 第 1 个 → 账户 1 第 2 个 → 账户 2 第 2 个。</string>
+    <string name="model_add_gmail">+ 添加 Gmail 账户</string>
+    <string name="model_gmail_label_hint">Gmail 或标签（如 account1@gmail.com）</string>
+    <string name="model_gmail_keys_hint">粘贴此 Gmail 的 API 密钥（每行一个）</string>
+    <string name="model_gmail_row_count">%1$s · %2$d 个密钥</string>
+    <string name="model_gmail_row_health">%1$s · %2$d/%3$d 可用</string>
+    <string name="model_gmail_remove">删除</string>
+    <string name="model_gmail_save">保存账户</string>
+    <string name="model_test_keys">立即测试密钥</string>
+    <string name="model_health_testing">正在测试密钥… %1$d/%2$d</string>
+    <string name="model_health_summary">%1$d 可用 · %2$d 限流 · %3$d 无效 · %4$d 未测</string>
+    <string name="model_auto_tier">自动切换 Gemini（普通聊天：3.5 Flash-Lite，复杂任务：Helium → Hydrogen）</string>
 </resources>

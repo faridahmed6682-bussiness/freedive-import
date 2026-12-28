@@ -127,10 +127,37 @@ internal fun notionAuthorizeUrl(clientId: String, state: String, codeChallenge: 
 internal fun jsonStringField(json: String, field: String): String? {
     val match = Regex(""""${Regex.escape(field)}"\s*:\s*"((?:[^"\\]|\\.)*)"""").find(json)
         ?: return null
-    return match.groupValues[1]
-        .replace("\\\"", "\"")
-        .replace("\\\\", "\\")
-        .replace("\\/", "/")
+    val raw = match.groupValues[1]
+    val out = StringBuilder(raw.length)
+    var i = 0
+    while (i < raw.length) {
+        val ch = raw[i]
+        if (ch == '\\' && i + 1 < raw.length) {
+            when (val esc = raw[i + 1]) {
+                '"', '\\', '/' -> { out.append(esc); i += 2 }
+                'b' -> { out.append('\b'); i += 2 }
+                'f' -> { out.append('\u000C'); i += 2 }
+                'n' -> { out.append('\n'); i += 2 }
+                'r' -> { out.append('\r'); i += 2 }
+                't' -> { out.append('\t'); i += 2 }
+                'u' -> {
+                    val hex = if (i + 6 <= raw.length) raw.substring(i + 2, i + 6).toIntOrNull(16) else null
+                    if (hex != null) {
+                        out.append(hex.toChar())
+                        i += 6
+                    } else {
+                        out.append(ch)
+                        i++
+                    }
+                }
+                else -> { out.append(esc); i += 2 }
+            }
+        } else {
+            out.append(ch)
+            i++
+        }
+    }
+    return out.toString()
 }
 
 internal fun jsonLongField(json: String, field: String): Long? =
@@ -150,6 +177,8 @@ internal class McpOAuthClient(
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(20, TimeUnit.SECONDS)
         .followRedirects(false)
         .followSslRedirects(false)
         .build()

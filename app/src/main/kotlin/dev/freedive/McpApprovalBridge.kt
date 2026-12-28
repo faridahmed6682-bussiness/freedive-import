@@ -452,6 +452,9 @@ internal class AndroidAccessibilityBridgeDriver(
     override fun executeApproved(request: McpApprovalRequest): McpExecutionResult {
         when (request.kind) {
             McpActionKind.OPEN_APP -> {
+                if (!controlApp(request.target, appContext.packageName)) {
+                    return McpExecutionResult(McpApprovalState.STOPPED_CHANGED, "Protected app cannot be launched.")
+                }
                 val intent = appContext.packageManager.getLaunchIntentForPackage(request.target)
                     ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     ?: return McpExecutionResult(McpApprovalState.FAILED, "App can no longer be launched.")
@@ -460,6 +463,7 @@ internal class AndroidAccessibilityBridgeDriver(
                     try {
                         Thread.sleep(450L)
                     } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
                     }
                     val afterPkg = ControlService.connected?.tree?.snapshot()?.packageName
                     if (afterPkg == request.target) {
@@ -532,6 +536,7 @@ internal class AndroidAccessibilityBridgeDriver(
                 try {
                     Thread.sleep(250L)
                 } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
                 }
                 val after = service.tree.snapshot()
                 val changed = after != null && after != observed

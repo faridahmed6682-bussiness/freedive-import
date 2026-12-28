@@ -30,6 +30,7 @@ import androidx.core.view.doOnPreDraw
 import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 
 class ControlActivity : Activity() {
     private lateinit var toggle: Button
@@ -75,6 +76,7 @@ class ControlActivity : Activity() {
         applyPipTheme()
         super.onCreate(state)
         if (showPipSetup()) return
+        SavedModelStore.restoreIfNeeded(this)?.let { ApiKeyHealthChecker.checkIfNeeded(it) }
         dark = pipDark
         preparePipWindow()
         ChatTasks.connect(this)
@@ -496,11 +498,12 @@ class ControlActivity : Activity() {
         home.render(text)
         updateActions()
         status.text = getString(R.string.model_pending, session.config.model)
-        worker.execute {
-            if (ModelSession.current !== session || stopRequest !== pending) {
-                stopRequest()
-                return@execute
-            }
+        try {
+            worker.execute {
+                if (ModelSession.current !== session || stopRequest !== pending) {
+                    stopRequest()
+                    return@execute
+                }
             val turn = if (chat) {
                 val mcpCache = McpSessionStore.ensureCache(McpOnDemandCache.get(appCtx))
                 val mcpCtx = McpChatContextRunner.collectForChat(
@@ -523,7 +526,7 @@ class ControlActivity : Activity() {
             } else baseTurn
             val result = request(turn)
             runOnUiThread {
-                if (stopRequest !== pending) return@runOnUiThread
+                if (isFinishing || isDestroyed || stopRequest !== pending) return@runOnUiThread
                 pending = null
                 if (!hasWindowFocus() || ModelSession.current !== session || message() != text) {
                     return@runOnUiThread cancel(R.string.model_cancelled)
@@ -569,6 +572,10 @@ class ControlActivity : Activity() {
                     showReply(text, session, result)
                 } else cancel(R.string.model_cancelled)
             }
+        }
+        } catch (_: RejectedExecutionException) {
+            pending = null
+            stopRequest()
         }
     }
 
@@ -636,7 +643,7 @@ class ControlActivity : Activity() {
             .setPositiveButton(positiveRes) { _, _ ->
                 val gh = McpSessionStore.github
                 val currentBinding = ChatTasks.currentRepo()
-                if (!gh.connected || ChatTasks.currentId != capturedChatId || currentBinding != binding) {
+                if (!gh.connected || gh.token.isBlank() || ChatTasks.currentId != capturedChatId || currentBinding != binding) {
                     status.text = getString(R.string.mcp_github_action_refused, "scope_changed")
                     return@setPositiveButton
                 }
@@ -648,6 +655,7 @@ class ControlActivity : Activity() {
                 val token = gh.token
                 goal.text.clear()
                 status.setText(R.string.mcp_github_action_working)
+                try {
                 worker.execute {
                     val outcome = if (proposal.delete) {
                         githubClient.deleteFile(token, binding.ownerRepo, binding.branch, proposal.path, proposal.message)
@@ -686,6 +694,9 @@ class ControlActivity : Activity() {
                             Toast.makeText(this@ControlActivity, textReply, Toast.LENGTH_LONG).show()
                         }
                     }
+                }
+                } catch (_: RejectedExecutionException) {
+                    status.setText(R.string.model_cancelled)
                 }
             }
             .create()
@@ -784,7 +795,7 @@ class ControlActivity : Activity() {
     @Deprecated("Activity result for Gmail send authorization resolution")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != GMAIL_SEND_AUTH_REQUEST_CODE) return
+        if (requestCode != GMAIL_SEND_AUTH_REQUEST_CODE || !::status.isInitialized) return
         val result = try {
             Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(data)
         } catch (_: Exception) {
@@ -797,6 +808,7 @@ class ControlActivity : Activity() {
 
     private fun gmailSendAuthFailed() {
         pendingGmailSend = null
+        if (!::status.isInitialized || isFinishing || isDestroyed) return
         status.text = getString(R.string.mcp_gmail_action_refused, "send_permission_not_granted")
     }
 
@@ -804,7 +816,8 @@ class ControlActivity : Activity() {
         val pending = pendingGmailSend ?: return
         pendingGmailSend = null
         val (question, proposal, capturedChatId) = pending
-        if (ChatTasks.currentId != capturedChatId ||
+        val googleConnected = McpSessionStore.connector(McpConnectorPreset.GOOGLE_WORKSPACE)?.connected == true
+        if (!googleConnected || ChatTasks.currentId != capturedChatId ||
             validateGmailSendProposal(proposal, question) != null
         ) {
             status.text = getString(R.string.mcp_gmail_action_refused, "scope_changed")

@@ -17,6 +17,20 @@
 // quota up to the rate limit. Rotate the provider key if that happens.
 
 const MAX_BODY_BYTES = 32 * 1024;
+const MAX_URL_LENGTH = 512;
+
+function filterHttpsUrls(urls) {
+  return urls
+    .filter((u) => {
+      if (typeof u !== "string" || u.length === 0 || u.length > MAX_URL_LENGTH) return false;
+      try {
+        return new URL(u).protocol === "https:";
+      } catch {
+        return false;
+      }
+    })
+    .slice(0, 3);
+}
 
 const ROUTES = {
   "/tavily/mcp": {
@@ -27,8 +41,11 @@ const ROUTES = {
     clamp: (args) => {
       if (typeof args.query === "string") args.query = args.query.slice(0, 400);
       else if ("query" in args) delete args.query;
-      if (Array.isArray(args.urls)) args.urls = args.urls.slice(0, 3);
-      else if ("urls" in args) delete args.urls;
+      if (Array.isArray(args.urls)) {
+        args.urls = filterHttpsUrls(args.urls);
+      } else if ("urls" in args) {
+        delete args.urls;
+      }
       if (typeof args.max_results === "number" && Number.isFinite(args.max_results)) {
         args.max_results = Math.min(Math.max(1, Math.trunc(args.max_results)), 5);
       } else if ("max_results" in args) {
@@ -47,8 +64,11 @@ const ROUTES = {
       else if ("query" in args) delete args.query;
       if (typeof args.objective === "string") args.objective = args.objective.slice(0, 400);
       else if ("objective" in args) delete args.objective;
-      if (Array.isArray(args.urls)) args.urls = args.urls.slice(0, 3);
-      else if ("urls" in args) delete args.urls;
+      if (Array.isArray(args.urls)) {
+        args.urls = filterHttpsUrls(args.urls);
+      } else if ("urls" in args) {
+        delete args.urls;
+      }
       if (typeof args.numResults === "number" && Number.isFinite(args.numResults)) {
         args.numResults = Math.min(Math.max(1, Math.trunc(args.numResults)), 5);
       } else if ("numResults" in args) {
@@ -122,10 +142,10 @@ export default {
       return jsonError(403, "method not allowed");
     }
     if (payload.method === "tools/call") {
-      const name = payload.params?.name;
+      const name = payload.params && typeof payload.params === "object" ? payload.params.name : undefined;
       if (!route.tools.has(name)) return jsonError(403, "tool not allowed");
       const args = payload.params.arguments;
-      if (args && typeof args === "object") route.clamp(args);
+      if (args && typeof args === "object" && !Array.isArray(args)) route.clamp(args);
       // Daily budget (Durable Object) bounds quota burn from the public
       // proxy URL. Only tools/call spends provider credits. If the binding
       // is absent (dashboard paste deploy), the rate limit still applies.
@@ -147,11 +167,16 @@ export default {
     const [authName, authValue] = route.authHeader(secret);
     headers.set(authName, authValue);
 
-    const upstream = await fetch(route.upstream, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(payload),
-    });
+    let upstream;
+    try {
+      upstream = await fetch(route.upstream, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(payload),
+      });
+    } catch {
+      return jsonError(502, "upstream unreachable");
+    }
 
     const out = new Headers();
     const contentType = upstream.headers.get("content-type");
@@ -172,10 +197,16 @@ export class BudgetCounter {
   async fetch(request) {
     const url = new URL(request.url);
     const day = url.searchParams.get("day") || "";
-    const limit = Number(url.searchParams.get("limit") || 30);
+    const rawLimit = Number(url.searchParams.get("limit") || 30);
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.trunc(rawLimit) : 30;
     const key = `count:${day}`;
     const current = (await this.state.storage.get(key)) || 0;
     if (current >= limit) return new Response("budget reached", { status: 429 });
+    if (current === 0) {
+      const oldKeys = await this.state.storage.list({ prefix: "count:" });
+      const stale = [...oldKeys.keys()].filter((k) => k !== key);
+      if (stale.length > 0) await this.state.storage.delete(stale);
+    }
     await this.state.storage.put(key, current + 1);
     return new Response("ok");
   }

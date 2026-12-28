@@ -4,6 +4,7 @@ import java.net.InetAddress
 import java.net.URI
 import java.net.URISyntaxException
 import java.util.concurrent.TimeUnit
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -226,12 +227,39 @@ private fun isBlockedIpv4Literal(host: String): Boolean {
         a >= 224
 }
 
-internal fun isPublicResolvedAddress(address: InetAddress): Boolean =
-    !address.isAnyLocalAddress &&
-        !address.isLoopbackAddress &&
-        !address.isLinkLocalAddress &&
-        !address.isSiteLocalAddress &&
-        !address.isMulticastAddress
+internal fun isPublicResolvedAddress(address: InetAddress): Boolean {
+    if (address.isAnyLocalAddress ||
+        address.isLoopbackAddress ||
+        address.isLinkLocalAddress ||
+        address.isSiteLocalAddress ||
+        address.isMulticastAddress
+    ) return false
+    val bytes = address.address
+    if (bytes.size == 4) {
+        val a = bytes[0].toInt() and 0xFF
+        val b = bytes[1].toInt() and 0xFF
+        if (a == 0 || a == 10 || a == 127 || (a == 100 && b in 64..127) ||
+            (a == 169 && b == 254) || (a == 172 && b in 16..31) ||
+            (a == 192 && b == 168) || a >= 224
+        ) return false
+    } else if (bytes.size == 16) {
+        val first = bytes[0].toInt() and 0xFF
+        if ((first and 0xFE) == 0xFC) return false // fc00::/7 Unique Local
+        // IPv4-mapped IPv6 ::ffff:a.b.c.d
+        val isV4Mapped = (0 until 10).all { bytes[it].toInt() == 0 } &&
+            (bytes[10].toInt() and 0xFF) == 0xFF &&
+            (bytes[11].toInt() and 0xFF) == 0xFF
+        if (isV4Mapped) {
+            val a = bytes[12].toInt() and 0xFF
+            val b = bytes[13].toInt() and 0xFF
+            if (a == 0 || a == 10 || a == 127 || (a == 100 && b in 64..127) ||
+                (a == 169 && b == 254) || (a == 172 && b in 16..31) ||
+                (a == 192 && b == 168) || a >= 224
+            ) return false
+        }
+    }
+    return true
+}
 
 // Strips scripts, styles, and tags into compact readable text/markdown-like output.
 internal fun htmlToCleanText(raw: String, maxChars: Int = MAX_FETCH_TEXT_CHARS): String {
@@ -240,11 +268,11 @@ internal fun htmlToCleanText(raw: String, maxChars: Int = MAX_FETCH_TEXT_CHARS):
         .replace(Regex("""(?i)<(br|p|div|li|tr|h[1-6])\b[^>]*>"""), "\n")
         .replace(Regex("""<[^>]+>"""), " ")
         .replace("&nbsp;", " ")
-        .replace("&amp;", "&")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
         .replace("&#39;", "'")
+        .replace("&amp;", "&")
         .replace(Regex("""[ \t]+"""), " ")
         .replace(Regex("""\n{3,}"""), "\n\n")
         .trim()
@@ -273,13 +301,21 @@ internal class SafeWebFetchClient(
             if (resolved.isEmpty() || resolved.any { !isPublicResolvedAddress(it) }) {
                 return FetchToolResult.Error("blocked_private_address")
             }
+            // Pin the validated DNS resolution to prevent DNS rebinding TOCTOU.
+            val pinnedClient = client.newBuilder()
+                .dns(object : Dns {
+                    override fun lookup(hostname: String): List<InetAddress> =
+                        if (hostname.equals(host, ignoreCase = true)) resolved.toList()
+                        else Dns.SYSTEM.lookup(hostname)
+                })
+                .build()
             val req = Request.Builder()
                 .url(cleanUrl)
                 .header("Accept", "text/markdown, text/plain, text/html;q=0.9")
                 .header("User-Agent", "Freedive-Android-Fetch/1.0")
                 .get()
                 .build()
-            client.newCall(req).execute().use { res ->
+            pinnedClient.newCall(req).execute().use { res ->
                 if (res.code !in 200..299) return@use FetchToolResult.Error("http_${res.code}")
                 val contentType = res.header("Content-Type").orEmpty().lowercase()
                 if (contentType.isNotEmpty() && !contentType.contains("text") && !contentType.contains("json") &&
@@ -290,7 +326,12 @@ internal class SafeWebFetchClient(
                 val bytes = res.body.byteStream().boundedBytes(MAX_FETCH_HTML_BYTES)
                     ?: return@use FetchToolResult.Error("response_too_large")
                 val raw = bytes.decodeToString(throwOnInvalidSequence = false)
-                val clean = if (contentType.contains("html")) htmlToCleanText(raw) else raw.trim().take(MAX_FETCH_TEXT_CHARS)
+                val looksHtml = contentType.contains("html") ||
+                    (contentType.isEmpty() && raw.trimStart().let {
+                        it.startsWith("<!doctype html", ignoreCase = true) ||
+                            it.startsWith("<html", ignoreCase = true)
+                    })
+                val clean = if (looksHtml) htmlToCleanText(raw) else raw.trim().take(MAX_FETCH_TEXT_CHARS)
                 if (clean.isNotEmpty()) cache?.put("fetch", cleanUrl, clean)
                 FetchToolResult.Ok(cleanUrl, clean, fromCache = false)
             }
@@ -564,7 +605,7 @@ internal object McpChatContextRunner {
             if (remoteResults.length() > 0) ctx.put("remoteResults", remoteResults)
         }
 
-        if (checkBoundRepo && boundRepo != null && githubClient != null) {
+        if (checkBoundRepo && githubClient != null) {
             val ghToken = McpSessionStore.github.token
             val repoObj = JSONObject()
                 .put("ownerRepo", boundRepo.ownerRepo)

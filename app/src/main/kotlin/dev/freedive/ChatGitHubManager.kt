@@ -16,7 +16,8 @@ private val newRepoNameRegex = Regex("""^[A-Za-z0-9._-]{1,100}$""")
 private val githubPathSegmentRegex = Regex("""^[A-Za-z0-9._@+-]{1,100}$""")
 private val githubSecretLeakRegex = Regex(
     """(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{16,}|""" +
-        """AIza[0-9A-Za-z_-]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----)"""
+        """AIza[0-9A-Za-z_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|Bearer\s+[A-Za-z0-9._\-]{20,}|""" +
+        """AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----)"""
 )
 
 internal fun isValidNewRepoName(name: String): Boolean {

@@ -220,7 +220,7 @@ class ModelSettings : PipSettingsPage() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         ControlService.connected?.hide()
-        val previous = ModelSession.current
+        val previous = SavedModelStore.restoreIfNeeded(this)
         val liveProvider = when (intent.action) {
             LiveSettings.CHOOSE_PLANNER -> ModelProvider.OPENAI
             LiveSettings.CHOOSE_GEMINI -> ModelProvider.GEMINI
@@ -262,11 +262,17 @@ class ModelSettings : PipSettingsPage() {
             line(freeModelsOption { ok -> if (ok) finish() else providers(R.string.free_models_failed) })
             line(label(R.string.free_models_disclosure, 14), 6)
             fun group(name: Int, detail: Int, icon: Int, id: Int, vararg providers: ModelProvider) {
-                val heading = option(name, detail, icon, R.drawable.model_expand, id)
+                val anySaved = providers.any { SavedModelStore.keyCount(this@ModelSettings, it) > 0 }
+                val heading = option(name, detail, icon, if (anySaved) R.drawable.model_collapse else R.drawable.model_expand, id)
                 val choices = column().apply {
-                    visibility = View.GONE
+                    visibility = if (anySaved) View.VISIBLE else View.GONE
                     for (provider in providers) {
+                        val savedCount = SavedModelStore.keyCount(this@ModelSettings, provider)
+                        val rowText = if (savedCount > 0) {
+                            getString(provider.title) + " · " + getString(R.string.model_saved_count, savedCount)
+                        } else getString(provider.title)
                         line(button(provider.title).apply {
+                            text = rowText
                             if (provider == ModelProvider.CUSTOM) this.id = R.id.model_custom
                             gravity = Gravity.START or Gravity.CENTER_VERTICAL
                             setPadding(dp(if (compact) 44 else 54), dp(10), dp(16), dp(10))
@@ -275,7 +281,7 @@ class ModelSettings : PipSettingsPage() {
                         }, 4)
                     }
                 }
-                heading.stateDescription = getString(R.string.model_collapsed)
+                heading.stateDescription = getString(if (anySaved) R.string.model_expanded else R.string.model_collapsed)
                 heading.setOnClickListener {
                     val expand = choices.isGone
                     choices.isGone = !expand
@@ -336,14 +342,18 @@ class ModelSettings : PipSettingsPage() {
     private fun configure(provider: ModelProvider, previous: ModelSession?) {
         leavePhonePage()
         with(ControlViews(this)) {
+            val savedEntry = if (previous == null && provider != ModelProvider.PHONE) {
+                SavedModelStore.loadProvider(this@ModelSettings, provider)
+            } else null
             val change = button(R.string.model_change, R.id.model_provider).apply {
                 setOnClickListener { providers() }
             }
             val forget = button(R.string.model_forget, R.id.model_reset).apply {
                 setTextColor(rose)
                 background = ripple(ink)
-                visibility = if (ModelSession.current == null) View.GONE else View.VISIBLE
+                visibility = if (ModelSession.current == null && savedEntry == null) View.GONE else View.VISIBLE
                 setOnClickListener {
+                    SavedModelStore.clearProvider(this@ModelSettings, provider)
                     agentScreenAccess = false
                     ModelSession.current = null
                     finish()
@@ -409,15 +419,44 @@ class ModelSettings : PipSettingsPage() {
             val custom = provider == ModelProvider.CUSTOM
             val livePlanner = provider == ModelProvider.OPENAI && intent.action == LiveSettings.CHOOSE_PLANNER
             val initial = previous?.takeUnless { livePlanner && it.config.isRealtime }
+            val storedProvider = if (provider != ModelProvider.PHONE) {
+                SavedModelStore.loadProvider(this@ModelSettings, provider)
+            } else null
+            val initialUrl = previous?.config?.baseUrl ?: storedProvider?.baseUrl?.takeIf { it.isNotBlank() } ?: provider.url
+            val initialModel = initial?.config?.model ?: storedProvider?.model.orEmpty()
+            val initialNoThinking = initial?.config?.noThinking ?: (storedProvider?.noThinking == true)
+            val initialAutoTier = when {
+                provider != ModelProvider.GEMINI -> false
+                initial != null -> initial.config.autoGeminiTier
+                storedProvider != null -> storedProvider.autoGeminiTier
+                else -> true
+            }
+            val accountGroups = (storedProvider?.accountGroups ?: emptyList()).toMutableList()
+            val initialUngroupedKeys = when {
+                accountGroups.isNotEmpty() -> storedProvider?.keys?.joinToString("\n").orEmpty()
+                previous?.config?.keyPool != null -> previous.config.keyPool.joinLines()
+                previous?.config?.token?.isNotEmpty() == true -> previous.config.token
+                else -> storedProvider?.keys?.joinToString("\n").orEmpty()
+            }
+            val initialRates = initial?.rates ?: storedProvider?.rates
+            var activeHealthPool: ApiKeyPool? = previous?.config?.keyPool?.takeIf {
+                previous.config.provider == provider
+            }
             val url = field(R.string.model_url_hint, R.id.model_url).apply {
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-                setText(previous?.config?.baseUrl ?: provider.url)
+                setText(initialUrl)
             }
             val name = field(R.string.model_id_hint, R.id.model_id).apply {
-                setText(initial?.config?.model.orEmpty())
+                setText(initialModel)
             }
             val noThinking = check(R.string.model_no_thinking, R.id.model_short).apply {
-                isChecked = initial?.config?.noThinking == true
+                isChecked = initialNoThinking
+            }
+            val autoTierCheck = check(R.string.model_auto_tier, R.id.model_auto_tier).apply {
+                isChecked = initialAutoTier
+            }
+            val saveKeys = check(R.string.model_save_encrypted, R.id.model_save_keys).apply {
+                isChecked = true
             }
             val key = field(R.string.model_key_hint, R.id.model_token).apply {
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
@@ -429,25 +468,158 @@ class ModelSettings : PipSettingsPage() {
                 imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
                     EditorInfo.IME_FLAG_NO_ENTER_ACTION
                 typeface = font
-                setText(previous?.config?.keyPool?.joinLines() ?: previous?.config?.token.orEmpty())
+                setText(initialUngroupedKeys)
             }
             val keyCount = label(size = 14, color = mint).apply {
                 id = R.id.model_key_count
                 visibility = View.GONE
                 accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             }
+            val healthStatus = label(size = 14, color = muted).apply {
+                id = R.id.model_health_status
+                visibility = View.GONE
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            }
+            val groupsContainer = column()
+            fun combinedKeysList(): List<String> {
+                val extra = parseBulkApiKeys(key.text.toString())
+                return interleaveAccountKeys(accountGroups, extra)
+            }
             fun updateKeyCount() {
-                val parsed = parseApiKeyPool(key.text.toString())
-                val count = (parsed as? ApiKeyParseResult.Valid)?.pool?.size ?: 0
-                keyCount.isVisible = count > 1
-                if (count > 1) keyCount.text = getString(R.string.model_key_bulk_count, count)
+                val extraRaw = key.text.toString()
+                val extraKeys = parseBulkApiKeys(extraRaw)
+                val total = interleaveAccountKeys(accountGroups, extraKeys).size
+                keyCount.isVisible = total > 1
+                if (total > 1) keyCount.text = getString(R.string.model_key_bulk_count, total)
+            }
+            fun renderHealth(progress: KeyHealthProgress) {
+                healthStatus.isVisible = progress.total > 0
+                if (progress.running) {
+                    healthStatus.setTextColor(muted)
+                    healthStatus.text = getString(R.string.model_health_testing, progress.checked, progress.total)
+                } else {
+                    val s = progress.summary
+                    healthStatus.setTextColor(if (s.active > 0) mint else rose)
+                    healthStatus.text = getString(
+                        R.string.model_health_summary,
+                        s.active, s.limited + s.quota, s.invalid, s.unknown
+                    )
+                }
+            }
+            fun renderGroups() {
+                groupsContainer.removeAllViews()
+                accountGroups.forEachIndexed { index, group ->
+                    val labelText = group.label.ifBlank { "Gmail ${index + 1}" }
+                    val pool = activeHealthPool
+                    val rowText = if (pool != null) {
+                        val activeCount = group.keys.count { pool.healthOf(it) == ApiKeyHealth.ACTIVE }
+                        getString(R.string.model_gmail_row_health, labelText, activeCount, group.keys.size)
+                    } else {
+                        getString(R.string.model_gmail_row_count, labelText, group.keys.size)
+                    }
+                    val itemRow = button(R.string.model_list).apply {
+                        text = rowText
+                        gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                        setOnClickListener {
+                            // Open edit dialog for this account group
+                            val labelField = field(R.string.model_gmail_label_hint, View.generateViewId()).apply {
+                                setText(group.label)
+                            }
+                            val keysField = field(R.string.model_gmail_keys_hint, View.generateViewId()).apply {
+                                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                                    InputType.TYPE_TEXT_VARIATION_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                                isSingleLine = false
+                                minLines = 2
+                                maxLines = 6
+                                setHorizontallyScrolling(false)
+                                typeface = font
+                                setText(group.keys.joinToString("\n"))
+                            }
+                            val body = column().apply {
+                                setPadding(dp(20), dp(10), dp(20), 0)
+                                line(labelField, 0)
+                                line(keysField, 10)
+                            }
+                            AlertDialog.Builder(this@ModelSettings)
+                                .setTitle(labelText)
+                                .setView(body)
+                                .setPositiveButton(R.string.model_gmail_save) { _, _ ->
+                                    val newKeys = parseBulkApiKeys(keysField.text.toString())
+                                    val candidate = AccountKeyGroup(labelField.text.toString(), newKeys)
+                                    val updated = accountGroups.toMutableList().also { it[index] = candidate }
+                                    val nextTotal = interleaveAccountKeys(updated, parseBulkApiKeys(key.text.toString())).size
+                                    if (newKeys.isNotEmpty() && newKeys.all(::isValidApiKey) && nextTotal <= MAX_BULK_API_KEYS) {
+                                        accountGroups[index] = candidate
+                                        activeHealthPool = null
+                                        updateKeyCount()
+                                        renderGroups()
+                                    } else {
+                                        Toast.makeText(this@ModelSettings, R.string.model_key_invalid_bulk, Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                                .setNeutralButton(R.string.model_gmail_remove) { _, _ ->
+                                    accountGroups.removeAt(index)
+                                    activeHealthPool = null
+                                    updateKeyCount()
+                                    renderGroups()
+                                }
+                                .setNegativeButton(android.R.string.cancel, null)
+                                .show()
+                        }
+                    }
+                    groupsContainer.line(itemRow, 6)
+                }
+            }
+            fun openAddGmailDialog() {
+                val defaultLabel = "account${accountGroups.size + 1}@gmail.com"
+                val labelField = field(R.string.model_gmail_label_hint, View.generateViewId()).apply {
+                    setText(defaultLabel)
+                }
+                val keysField = field(R.string.model_gmail_keys_hint, View.generateViewId()).apply {
+                    inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                        InputType.TYPE_TEXT_VARIATION_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                    isSingleLine = false
+                    minLines = 2
+                    maxLines = 6
+                    setHorizontallyScrolling(false)
+                    typeface = font
+                }
+                val body = column().apply {
+                    setPadding(dp(20), dp(10), dp(20), 0)
+                    line(labelField, 0)
+                    line(keysField, 10)
+                }
+                AlertDialog.Builder(this@ModelSettings)
+                    .setTitle(R.string.model_add_gmail)
+                    .setView(body)
+                    .setPositiveButton(R.string.model_gmail_save) { _, _ ->
+                        val parsed = parseBulkApiKeys(keysField.text.toString())
+                        if (parsed.isEmpty() || parsed.any { !isValidApiKey(it) }) {
+                            Toast.makeText(this@ModelSettings, R.string.model_key_invalid_bulk, Toast.LENGTH_LONG).show()
+                            return@setPositiveButton
+                        }
+                        val nextTotal = interleaveAccountKeys(
+                            accountGroups + AccountKeyGroup(labelField.text.toString(), parsed),
+                            parseBulkApiKeys(key.text.toString())
+                        ).size
+                        if (nextTotal > MAX_BULK_API_KEYS) {
+                            Toast.makeText(this@ModelSettings, R.string.model_key_invalid_bulk, Toast.LENGTH_LONG).show()
+                            return@setPositiveButton
+                        }
+                        accountGroups.add(AccountKeyGroup(labelField.text.toString(), parsed))
+                        activeHealthPool = null
+                        updateKeyCount()
+                        renderGroups()
+                    }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
             }
             fun price(hint: Int, id: Int, default: BigDecimal?) = field(hint, id).apply {
                 inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
                 setText(default?.toPlainString().orEmpty())
             }
-            val input = price(R.string.model_in, R.id.model_input_rate, initial?.rates?.input)
-            val output = price(R.string.model_out, R.id.model_output_rate, initial?.rates?.output)
+            val input = price(R.string.model_in, R.id.model_input_rate, initialRates?.input)
+            val output = price(R.string.model_out, R.id.model_output_rate, initialRates?.output)
             val note = label(size = 14).apply {
                 id = R.id.model_quote
                 accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -462,7 +634,7 @@ class ModelSettings : PipSettingsPage() {
                     else -> rates.estimate(this@ModelSettings)
                 }
             }
-            var catalogImages = initial?.config?.catalogImages ?: ImageSupport.UNKNOWN
+            var catalogImages = initial?.config?.catalogImages ?: savedEntry?.catalogImages ?: ImageSupport.UNKNOWN
             val advice = label(size = 14, color = mint).apply { id = R.id.model_advice }
             fun updateAdvice() {
                 val model = name.text.toString().trim()
@@ -471,7 +643,10 @@ class ModelSettings : PipSettingsPage() {
             }
             fun configuration(): PlannerConfig {
                 val rawKeys = key.text.toString()
-                val pool = (parseApiKeyPool(rawKeys) as? ApiKeyParseResult.Valid)?.pool
+                val interleaved = combinedKeysList()
+                val pool = if (interleaved.size in 1..MAX_BULK_API_KEYS && interleaved.all(::isValidApiKey)) {
+                    ApiKeyPool(interleaved)
+                } else null
                 return PlannerConfig(
                     url.text.toString().trim(),
                     name.text.toString().trim(),
@@ -479,7 +654,8 @@ class ModelSettings : PipSettingsPage() {
                     noThinking.isChecked,
                     provider,
                     catalogImages = catalogImages,
-                    keyPool = pool
+                    keyPool = pool,
+                    autoGeminiTier = provider == ModelProvider.GEMINI && autoTierCheck.isChecked
                 )
             }
             val geminiLive = provider == ModelProvider.GEMINI && intent.action == LiveSettings.CHOOSE_GEMINI
@@ -497,8 +673,9 @@ class ModelSettings : PipSettingsPage() {
                 })
             }
             fun validServer(config: PlannerConfig): Boolean {
-                val parsedKeys = parseApiKeyPool(key.text.toString())
-                if (parsedKeys is ApiKeyParseResult.TooMany || parsedKeys is ApiKeyParseResult.InvalidKey) {
+                val extraKeys = parseBulkApiKeys(key.text.toString())
+                val interleaved = interleaveAccountKeys(accountGroups, extraKeys)
+                if (interleaved.size > MAX_BULK_API_KEYS || extraKeys.any { !isValidApiKey(it) }) {
                     key.error = getString(R.string.model_key_invalid_bulk)
                     key.requestFocus()
                     return false
@@ -578,7 +755,22 @@ class ModelSettings : PipSettingsPage() {
             updateLiveHint()
             updateAdvice()
             updateKeyCount()
-            val apply = button(R.string.model_use, R.id.model_apply, primaryText).apply {
+            renderGroups()
+            val testKeysButton = button(R.string.model_test_keys, R.id.model_test_keys).apply {
+                setOnClickListener {
+                    val config = configuration()
+                    val pool = config.keyPool ?: return@setOnClickListener
+                    val modelsUrl = config.modelsEndpoint?.toString() ?: return@setOnClickListener
+                    activeHealthPool = pool
+                    ApiKeyHealthChecker.checkPool(provider, modelsUrl, pool, onProgress = { progress ->
+                        if (!isDestroyed && !isFinishing) {
+                            renderHealth(progress)
+                            renderGroups()
+                        }
+                    })
+                }
+            }
+            val apply = button(R.string.model_save_and_use, R.id.model_apply, primaryText).apply {
                 setOnClickListener {
                     val config = configuration()
                     if (!validServer(config)) return@setOnClickListener
@@ -593,11 +785,36 @@ class ModelSettings : PipSettingsPage() {
                     } else if (!blank() && rates == null) {
                         note.setText(R.string.model_bad_rates)
                     } else {
-                        ModelSession.current = ModelSession(config, rates)
+                        if (saveKeys.isChecked) {
+                            SavedModelStore.save(
+                                this@ModelSettings,
+                                config,
+                                rates,
+                                setActive = true,
+                                accountGroups = accountGroups,
+                                extraKeys = parseBulkApiKeys(key.text.toString())
+                            )
+                        } else {
+                            SavedModelStore.clearProvider(this@ModelSettings, provider)
+                        }
+                        val nextSession = ModelSession(config, rates)
+                        ModelSession.current = nextSession
+                        ApiKeyHealthChecker.checkIfNeeded(nextSession, force = true)
                         key.text.clear()
                         finish()
                     }
                 }
+            }
+            saveKeys.setOnCheckedChangeListener { _, checked ->
+                apply.setText(if (checked) R.string.model_save_and_use else R.string.model_use)
+            }
+            if (activeHealthPool != null && (provider.requiresKey || custom)) {
+                ApiKeyHealthChecker.checkIfNeeded(previous, force = false, onProgress = { progress ->
+                    if (!isDestroyed && !isFinishing) {
+                        renderHealth(progress)
+                        renderGroups()
+                    }
+                })
             }
             val options = column().apply {
                 visibility = View.GONE
@@ -631,13 +848,35 @@ class ModelSettings : PipSettingsPage() {
                     line(label(size = 14).apply { text = provider.url }, 16)
                 }
                 if (provider.requiresKey || custom) {
+                    section(R.string.model_gmail_accounts)
+                    line(label(R.string.model_gmail_rotation_hint, 13), 4)
+                    line(groupsContainer, 6)
+                    line(button(R.string.model_add_gmail, R.id.model_add_gmail).apply {
+                        setOnClickListener { openAddGmailDialog() }
+                    }, 8)
                     section(if (custom) R.string.model_key else R.string.model_with_key)
                     line(key)
                     line(keyCount, 6)
-                    line(label(R.string.model_memory, 14))
+                    line(healthStatus, 6)
+                    line(testKeysButton, 8)
+                    line(saveKeys, 6)
                 }
                 section(R.string.model_identifier)
                 line(name)
+                val freeSuggestion = provider.suggestedFreeModel()
+                if (freeSuggestion != null) {
+                    line(button(R.string.model_list, R.id.model_suggest_free).apply {
+                        text = getString(R.string.model_use_free_default, freeSuggestion)
+                        setOnClickListener {
+                            name.setText(freeSuggestion)
+                            name.error = null
+                        }
+                    }, 8)
+                }
+                if (provider == ModelProvider.GEMINI) {
+                    line(autoTierCheck, 6)
+                    line(label(R.string.model_gemini_fallback_note, 13, mint), 4)
+                }
                 line(advice, 6)
                 liveHint?.let { line(it, 6) }
                 line(list)

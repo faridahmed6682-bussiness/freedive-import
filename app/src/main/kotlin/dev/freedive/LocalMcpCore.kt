@@ -18,6 +18,7 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONArray
 import org.json.JSONObject
@@ -489,7 +490,7 @@ internal class LoopbackMcpHost(
     requestedPort: Int = 0
 ) : AutoCloseable {
     private val running = AtomicBoolean(false)
-    private var socket: ServerSocket? = null
+    @Volatile private var socket: ServerSocket? = null
     private val worker = Executors.newFixedThreadPool(2)
     private var acceptThread: Thread? = null
 
@@ -508,14 +509,21 @@ internal class LoopbackMcpHost(
                 } catch (_: SocketException) {
                     break
                 }
-                worker.execute {
-                    try {
-                        handleConnection(client)
-                    } catch (_: Exception) {
+                try {
+                    worker.execute {
                         try {
-                            client.close()
+                            handleConnection(client)
                         } catch (_: Exception) {
+                            try {
+                                client.close()
+                            } catch (_: Exception) {
+                            }
                         }
+                    }
+                } catch (_: RejectedExecutionException) {
+                    try {
+                        client.close()
+                    } catch (_: Exception) {
                     }
                 }
             }

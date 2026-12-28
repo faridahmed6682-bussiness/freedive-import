@@ -704,6 +704,7 @@ internal class GitHubSyncClient(
         if (!isValidGitHubRepo(cleanRepo) || !isValidGitHubBranch(cleanBranch)) return GitHubWriteResult.Error("invalid_repo")
         if (!isValidGitHubFilePath(cleanPath)) return GitHubWriteResult.Error("invalid_path")
         if (cleanMsg.isBlank() || cleanMsg.length > 160) return GitHubWriteResult.Error("invalid_message")
+        if (containsGitHubSecretLeak(cleanMsg)) return GitHubWriteResult.Error("secret_detected")
         if (content.toByteArray(Charsets.UTF_8).size > MAX_GITHUB_PUSH_BYTES) return GitHubWriteResult.Error("content_too_large")
         if (containsGitHubSecretLeak(content)) return GitHubWriteResult.Error("secret_detected")
         val url = contentsUrl(cleanRepo, cleanPath, null) ?: return GitHubWriteResult.Error("invalid_url")
@@ -753,6 +754,7 @@ internal class GitHubSyncClient(
         if (!isValidGitHubRepo(cleanRepo) || !isValidGitHubBranch(cleanBranch)) return GitHubWriteResult.Error("invalid_repo")
         if (!isValidGitHubFilePath(cleanPath)) return GitHubWriteResult.Error("invalid_path")
         if (cleanMsg.isBlank() || cleanMsg.length > 160) return GitHubWriteResult.Error("invalid_message")
+        if (containsGitHubSecretLeak(cleanMsg)) return GitHubWriteResult.Error("secret_detected")
         val getUrl = contentsUrl(cleanRepo, cleanPath, cleanBranch) ?: return GitHubWriteResult.Error("invalid_url")
         val existingSha = getJson(getUrl, cleanToken)?.optString("sha")?.takeIf { it.isNotBlank() }
             ?: return GitHubWriteResult.Error("file_not_found")

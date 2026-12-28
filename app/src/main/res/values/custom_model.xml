@@ -102,6 +102,30 @@
     <string name="model_other_options">Other ways to connect</string>
     <string name="model_expanded">Expanded</string>
     <string name="model_collapsed">Collapsed</string>
+    <string name="model_save_encrypted">Save encrypted on this phone (stays after restart)</string>
+    <string name="model_saved_count">%1$d saved</string>
+    <string name="model_use_free_default">Use free model: %1$s</string>
+    <string name="model_gemini_fallback_note">Gemini automatically falls back across free Gemini models and your saved keys on limit or error.</string>
+    <string name="model_save_and_use">Save &amp; use</string>
+    <string name="model_gmail_accounts">Gmail accounts (rotates across accounts)</string>
+    <string name="model_gmail_rotation_hint">Keys rotate by slot: Account 1 #1 → Account 2 #1 → Account 1 #2 → Account 2 #2.</string>
+    <string name="model_add_gmail">+ Add Gmail account</string>
+    <string name="model_gmail_label_hint">Gmail or label (e.g. account1@gmail.com)</string>
+    <string name="model_gmail_keys_hint">Paste API keys for this Gmail (one per line)</string>
+    <string name="model_gmail_row_count">%1$s · %2$d keys</string>
+    <string name="model_gmail_row_health">%1$s · %2$d/%3$d active</string>
+    <string name="model_gmail_remove">Remove</string>
+    <string name="model_gmail_save">Save account</string>
+    <string name="model_test_keys">Test keys now</string>
+    <string name="model_health_testing">Testing keys… %1$d/%2$d</string>
+    <string name="model_health_summary">%1$d active · %2$d limited · %3$d invalid · %4$d unchecked</string>
+    <string name="model_auto_tier">Auto switch Gemini (chat: 3.5 Flash-Lite, complex: Helium → Hydrogen)</string>
+    <item type="id" name="model_save_keys" />
+    <item type="id" name="model_suggest_free" />
+    <item type="id" name="model_add_gmail" />
+    <item type="id" name="model_test_keys" />
+    <item type="id" name="model_health_status" />
+    <item type="id" name="model_auto_tier" />
     <item type="id" name="model_servers" />
     <item type="id" name="model_keys" />
 </resources>

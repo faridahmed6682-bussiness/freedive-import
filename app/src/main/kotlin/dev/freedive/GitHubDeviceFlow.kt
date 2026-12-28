@@ -52,7 +52,10 @@ internal sealed class GitHubDevicePollResult {
 }
 
 internal fun isAllowedGitHubAuthUrl(url: String): Boolean =
-    url.startsWith("https://github.com/")
+    url.startsWith("https://github.com/") && url.none { it.isWhitespace() || it.code < 32 }
+
+private fun JSONObject.optStringOrEmpty(key: String): String =
+    if (!has(key) || isNull(key)) "" else optString(key, "")
 
 internal class GitHubDeviceFlowClient(
     private val client: OkHttpClient = defaultDeviceFlowClient(),
@@ -65,9 +68,9 @@ internal class GitHubDeviceFlowClient(
     fun requestChallenge(): GitHubDeviceChallenge? {
         val form = "client_id=${encode(clientId)}"
         val json = postForm(deviceCodeUrl, form) ?: return null
-        val deviceCode = json.optString("device_code")
-        val userCode = json.optString("user_code")
-        val uri = json.optString("verification_uri")
+        val deviceCode = json.optStringOrEmpty("device_code")
+        val userCode = json.optStringOrEmpty("user_code")
+        val uri = json.optStringOrEmpty("verification_uri")
         if (deviceCode.isBlank() || userCode.isBlank() || !isAllowedGitHubAuthUrl(uri)) return null
         val expiresIn = json.optInt("expires_in", 900).coerceIn(30, 1800)
         val interval = json.optInt("interval", 5).coerceIn(1, 60)
@@ -97,12 +100,12 @@ internal class GitHubDeviceFlowClient(
             if (cancelled.get()) return GitHubDevicePollResult.Cancelled
 
             val json = postForm(tokenUrl, form) ?: return GitHubDevicePollResult.Failed("network")
-            val accessToken = json.optString("access_token")
+            val accessToken = json.optStringOrEmpty("access_token")
             if (accessToken.isNotBlank()) {
-                val expiresIn = if (json.has("expires_in")) json.optInt("expires_in") else null
+                val expiresIn = if (json.has("expires_in") && !json.isNull("expires_in")) json.optInt("expires_in") else null
                 return GitHubDevicePollResult.Authorized(accessToken, expiresIn)
             }
-            when (json.optString("error")) {
+            when (val error = json.optStringOrEmpty("error")) {
                 "authorization_pending" -> continue
                 "slow_down" -> {
                     val suggested = json.optInt("interval", 0)
@@ -112,7 +115,7 @@ internal class GitHubDeviceFlowClient(
                 "expired_token" -> return GitHubDevicePollResult.Expired
                 "access_denied" -> return GitHubDevicePollResult.Denied
                 "" -> return GitHubDevicePollResult.Failed("invalid_reply")
-                else -> return GitHubDevicePollResult.Failed(json.optString("error"))
+                else -> return GitHubDevicePollResult.Failed(error)
             }
         }
         return GitHubDevicePollResult.Cancelled

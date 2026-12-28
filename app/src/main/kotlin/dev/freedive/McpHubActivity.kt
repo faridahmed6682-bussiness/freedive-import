@@ -33,6 +33,7 @@ import java.security.MessageDigest
 import java.text.DateFormat
 import java.util.Date
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 
 // Unified MCP Hub matching Freedive's ControlViews color/button system and the pill-tab sync layout.
@@ -44,7 +45,7 @@ class McpHubActivity : PipSettingsPage() {
     private enum class Tab { GITHUB, INTEGRATIONS, LOCAL, SKILLS }
 
     private val ui by lazy { ControlViews(this) }
-    private val worker = Executors.newFixedThreadPool(2)
+    private val worker = Executors.newFixedThreadPool(4)
     private val githubClient = GitHubSyncClient()
     private val deviceFlowClient = GitHubDeviceFlowClient()
     private val remoteClient = RemoteMcpClient(
@@ -60,9 +61,20 @@ class McpHubActivity : PipSettingsPage() {
     private var lastUiSnapshot: String? = null
     private var busy = false
     private var deviceFlowCancel: AtomicBoolean? = null
+    private var deviceFlowDialog: AlertDialog? = null
     private val queueListener: () -> Unit = {
         runOnUiThread {
             if (!isDestroyed && !isFinishing) render()
+        }
+    }
+
+    private fun runAsync(block: () -> Unit): Boolean {
+        if (isDestroyed || isFinishing || worker.isShutdown) return false
+        return try {
+            worker.execute(block)
+            true
+        } catch (_: RejectedExecutionException) {
+            false
         }
     }
 
@@ -100,7 +112,7 @@ class McpHubActivity : PipSettingsPage() {
             return true
         }
         Toast.makeText(this, R.string.mcp_testing, Toast.LENGTH_SHORT).show()
-        worker.execute {
+        runAsync {
             val tokens = McpOAuthClient().exchangeNotionCode(
                 pending.clientId, code, pending.codeVerifier
             )
@@ -141,7 +153,7 @@ class McpHubActivity : PipSettingsPage() {
 
     private fun startNotionOAuth() {
         Toast.makeText(this, R.string.mcp_testing, Toast.LENGTH_SHORT).show()
-        worker.execute {
+        runAsync {
             val client = McpOAuthClient()
             var clientId = McpOAuthStore.clientId(this@McpHubActivity, McpConnectorPreset.NOTION)
             if (clientId.isBlank()) {
@@ -179,7 +191,7 @@ class McpHubActivity : PipSettingsPage() {
                     }
                     openNotionAuthorize(clientId)
                 }
-                return@execute
+                return@runAsync
             }
             runOnUiThread {
                 if (isDestroyed || isFinishing) return@runOnUiThread
@@ -226,6 +238,7 @@ class McpHubActivity : PipSettingsPage() {
         Identity.getAuthorizationClient(this)
             .authorize(request)
             .addOnSuccessListener { result ->
+                if (isDestroyed || isFinishing) return@addOnSuccessListener
                 val pendingIntent = result.pendingIntent
                 if (result.hasResolution() && pendingIntent != null) {
                     try {
@@ -240,7 +253,9 @@ class McpHubActivity : PipSettingsPage() {
                     connectGoogleWithToken(result.accessToken.orEmpty())
                 }
             }
-            .addOnFailureListener { googleAuthFailed() }
+            .addOnFailureListener {
+                if (!isDestroyed && !isFinishing) googleAuthFailed()
+            }
     }
 
     @Deprecated("Activity result for Google authorization resolution")
@@ -261,7 +276,7 @@ class McpHubActivity : PipSettingsPage() {
             googleAuthFailed()
             return
         }
-        worker.execute {
+        runAsync {
             val result = remoteClient.probe(GOOGLE_MCP_GMAIL_URL, accessToken)
             runOnUiThread {
                 if (isDestroyed || isFinishing) return@runOnUiThread
@@ -289,6 +304,7 @@ class McpHubActivity : PipSettingsPage() {
     }
 
     private fun googleAuthFailed() {
+        if (isDestroyed || isFinishing) return
         // Cancel/failure must not wipe a previously working connection.
         Toast.makeText(this, R.string.mcp_oauth_failed, Toast.LENGTH_LONG).show()
         if (McpSessionStore.connector(McpConnectorPreset.GOOGLE_WORKSPACE)?.connected != true) {
@@ -317,6 +333,8 @@ class McpHubActivity : PipSettingsPage() {
 
     override fun onDestroy() {
         deviceFlowCancel?.set(true)
+        deviceFlowDialog?.dismiss()
+        deviceFlowDialog = null
         worker.shutdownNow()
         super.onDestroy()
     }
@@ -876,14 +894,21 @@ class McpHubActivity : PipSettingsPage() {
                             setOnClickListener {
                                 busy = true
                                 render()
-                                worker.execute {
-                                    queue.approveOnce(req.id) { approved ->
-                                        driver.executeApproved(approved)
+                                val started = runAsync {
+                                    try {
+                                        queue.approveOnce(req.id) { approved ->
+                                            driver.executeApproved(approved)
+                                        }
+                                    } finally {
+                                        runOnUiThread {
+                                            busy = false
+                                            if (!isDestroyed && !isFinishing) render()
+                                        }
                                     }
-                                    runOnUiThread {
-                                        busy = false
-                                        if (!isDestroyed && !isFinishing) render()
-                                    }
+                                }
+                                if (!started) {
+                                    busy = false
+                                    render()
                                 }
                             }
                         },
@@ -1071,7 +1096,7 @@ class McpHubActivity : PipSettingsPage() {
         val cancelled = AtomicBoolean(false)
         deviceFlowCancel = cancelled
         Toast.makeText(this, R.string.mcp_github_device_starting, Toast.LENGTH_SHORT).show()
-        worker.execute {
+        runAsync {
             val challenge = deviceFlowClient.requestChallenge()
             runOnUiThread {
                 if (isDestroyed || isFinishing || cancelled.get()) return@runOnUiThread
@@ -1121,14 +1146,17 @@ class McpHubActivity : PipSettingsPage() {
             line(installBtn, 8)
             line(statusText, 12)
         }
+        deviceFlowDialog?.dismiss()
         val dialog = AlertDialog.Builder(this@McpHubActivity)
             .setTitle(R.string.mcp_github_device_title)
             .setView(box)
             .setNegativeButton(android.R.string.cancel) { _, _ -> cancelled.set(true) }
             .setOnCancelListener { cancelled.set(true) }
             .show()
+        dialog.setOnDismissListener { if (deviceFlowDialog === dialog) deviceFlowDialog = null }
+        deviceFlowDialog = dialog
 
-        worker.execute {
+        runAsync {
             val pollResult = deviceFlowClient.awaitAuthorization(challenge, cancelled) { remaining ->
                 runOnUiThread {
                     if (!isDestroyed && !isFinishing && dialog.isShowing) {
@@ -1142,8 +1170,8 @@ class McpHubActivity : PipSettingsPage() {
                     val username = githubClient.verifyAccount(token)
                     val repos = if (username != null) githubClient.listAccessibleRepos(token) else emptyList()
                     runOnUiThread {
-                        if (isDestroyed || isFinishing) return@runOnUiThread
-                        dialog.dismiss()
+                        if (isDestroyed || isFinishing || cancelled.get()) return@runOnUiThread
+                        if (dialog.isShowing) dialog.dismiss()
                         if (username == null) {
                             Toast.makeText(this@McpHubActivity, R.string.mcp_github_bad_token, Toast.LENGTH_LONG).show()
                         } else {
@@ -1167,19 +1195,19 @@ class McpHubActivity : PipSettingsPage() {
                 GitHubDevicePollResult.Cancelled -> Unit
                 GitHubDevicePollResult.Denied -> runOnUiThread {
                     if (!isDestroyed && !isFinishing) {
-                        dialog.dismiss()
+                        if (dialog.isShowing) dialog.dismiss()
                         Toast.makeText(this@McpHubActivity, R.string.mcp_github_device_denied, Toast.LENGTH_LONG).show()
                     }
                 }
                 GitHubDevicePollResult.Expired -> runOnUiThread {
                     if (!isDestroyed && !isFinishing) {
-                        dialog.dismiss()
+                        if (dialog.isShowing) dialog.dismiss()
                         Toast.makeText(this@McpHubActivity, R.string.mcp_github_device_expired, Toast.LENGTH_LONG).show()
                     }
                 }
                 is GitHubDevicePollResult.Failed -> runOnUiThread {
                     if (!isDestroyed && !isFinishing) {
-                        dialog.dismiss()
+                        if (dialog.isShowing) dialog.dismiss()
                         Toast.makeText(this@McpHubActivity, R.string.mcp_github_device_failed, Toast.LENGTH_LONG).show()
                     }
                 }
@@ -1194,7 +1222,7 @@ class McpHubActivity : PipSettingsPage() {
                 InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI
             typeface = font
-            setText(current.token)
+            if (current.authLabel != NexusGitHubApp.NAME) setText(current.token)
         }
         val box = column().apply {
             setPadding(dp(20), dp(8), dp(20), 0)
@@ -1208,8 +1236,12 @@ class McpHubActivity : PipSettingsPage() {
             .setPositiveButton(R.string.mcp_github_verify) { _, _ ->
                 val token = tokenInput.text.toString().trim()
                 tokenInput.text.clear()
+                if (token.isEmpty()) {
+                    Toast.makeText(this@McpHubActivity, R.string.mcp_github_bad_token, Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
                 Toast.makeText(this@McpHubActivity, R.string.mcp_github_checking_token, Toast.LENGTH_SHORT).show()
-                worker.execute {
+                runAsync {
                     val username = githubClient.verifyAccount(token)
                     val repos = if (username != null) githubClient.listAccessibleRepos(token) else emptyList()
                     runOnUiThread {
@@ -1217,14 +1249,15 @@ class McpHubActivity : PipSettingsPage() {
                         if (username == null) {
                             Toast.makeText(this@McpHubActivity, R.string.mcp_github_bad_token, Toast.LENGTH_LONG).show()
                         } else {
-                            val chosenRepo = current.ownerRepo.takeIf { isValidGitHubRepo(it) }
+                            val latest = McpSessionStore.github
+                            val chosenRepo = latest.ownerRepo.takeIf { isValidGitHubRepo(it) }
                                 ?: repos.firstOrNull().orEmpty()
                             McpSessionStore.github = GitHubSessionState(
                                 username = username,
                                 token = token,
                                 ownerRepo = chosenRepo,
-                                branch = current.branch,
-                                workflowFile = current.workflowFile,
+                                branch = latest.branch,
+                                workflowFile = latest.workflowFile,
                                 authLabel = "Token",
                                 accessibleRepos = repos
                             )
@@ -1255,14 +1288,16 @@ class McpHubActivity : PipSettingsPage() {
                 .setTitle(R.string.mcp_github_pick_repo)
                 .setItems(items) { _, index ->
                     val chosen = items[index]
+                    val latest = McpSessionStore.github
+                    if (!latest.connected || latest.token != current.token) return@setItems
                     McpSessionStore.github = GitHubSessionState(
-                        username = current.username,
-                        token = current.token,
+                        username = latest.username,
+                        token = latest.token,
                         ownerRepo = chosen,
-                        branch = current.branch,
-                        workflowFile = current.workflowFile,
-                        authLabel = current.authLabel,
-                        accessibleRepos = current.accessibleRepos
+                        branch = latest.branch,
+                        workflowFile = latest.workflowFile,
+                        authLabel = latest.authLabel,
+                        accessibleRepos = latest.accessibleRepos
                     )
                     render()
                     refreshGitHubStatus()
@@ -1307,17 +1342,18 @@ class McpHubActivity : PipSettingsPage() {
                     Toast.makeText(this@McpHubActivity, R.string.mcp_github_bad_repo, Toast.LENGTH_LONG).show()
                     return@setPositiveButton
                 }
+                val latest = McpSessionStore.github
                 McpSessionStore.github = GitHubSessionState(
-                    username = current.username,
-                    token = current.token,
+                    username = latest.username,
+                    token = latest.token,
                     ownerRepo = repo,
                     branch = branch,
                     workflowFile = workflow,
-                    authLabel = current.authLabel,
-                    accessibleRepos = current.accessibleRepos
+                    authLabel = latest.authLabel,
+                    accessibleRepos = latest.accessibleRepos
                 )
                 render()
-                if (current.connected) refreshGitHubStatus()
+                if (latest.connected) refreshGitHubStatus()
             }
             .show()
     }
@@ -1370,42 +1406,57 @@ class McpHubActivity : PipSettingsPage() {
                 busy = true
                 render()
                 Toast.makeText(this@McpHubActivity, R.string.mcp_github_creating_repo, Toast.LENGTH_SHORT).show()
-                worker.execute {
-                    val created = githubClient.createRepository(current.token, name, desc, isPrivate, autoInit)
-                    runOnUiThread {
-                        busy = false
-                        if (isDestroyed || isFinishing) return@runOnUiThread
-                        if (McpSessionStore.github.token != current.token || !McpSessionStore.github.connected) {
+                val started = runAsync {
+                    try {
+                        val created = githubClient.createRepository(current.token, name, desc, isPrivate, autoInit)
+                        runOnUiThread {
+                            busy = false
+                            if (isDestroyed || isFinishing) return@runOnUiThread
+                            val latest = McpSessionStore.github
+                            if (latest.token != current.token || !latest.connected) {
+                                render()
+                                return@runOnUiThread
+                            }
+                            if (created == null) {
+                                Toast.makeText(this@McpHubActivity, R.string.mcp_github_create_failed, Toast.LENGTH_LONG).show()
+                                render()
+                                return@runOnUiThread
+                            }
+                            val updatedRepos = (listOf(created.fullName) + latest.accessibleRepos).distinct()
+                            McpSessionStore.github = GitHubSessionState(
+                                username = latest.username,
+                                token = latest.token,
+                                ownerRepo = created.fullName,
+                                branch = created.defaultBranch,
+                                workflowFile = latest.workflowFile,
+                                authLabel = latest.authLabel,
+                                accessibleRepos = updatedRepos
+                            )
+                            if (bindNow) {
+                                ChatTasks.bindRepo(ChatRepoBinding(created.fullName, created.defaultBranch))
+                            }
+                            McpSessionStore.approvalQueue.recordActivity("github_create_repo", "Created ${created.fullName}")
+                            Toast.makeText(
+                                this@McpHubActivity,
+                                getString(R.string.mcp_github_created_repo, created.fullName),
+                                Toast.LENGTH_LONG
+                            ).show()
                             render()
-                            return@runOnUiThread
+                            refreshGitHubStatus()
                         }
-                        if (created == null) {
-                            Toast.makeText(this@McpHubActivity, R.string.mcp_github_create_failed, Toast.LENGTH_LONG).show()
-                            render()
-                            return@runOnUiThread
+                    } catch (_: Exception) {
+                        runOnUiThread {
+                            busy = false
+                            if (!isDestroyed && !isFinishing) {
+                                Toast.makeText(this@McpHubActivity, R.string.mcp_github_create_failed, Toast.LENGTH_LONG).show()
+                                render()
+                            }
                         }
-                        val updatedRepos = (listOf(created.fullName) + current.accessibleRepos).distinct()
-                        McpSessionStore.github = GitHubSessionState(
-                            username = current.username,
-                            token = current.token,
-                            ownerRepo = created.fullName,
-                            branch = created.defaultBranch,
-                            workflowFile = current.workflowFile,
-                            authLabel = current.authLabel,
-                            accessibleRepos = updatedRepos
-                        )
-                        if (bindNow) {
-                            ChatTasks.bindRepo(ChatRepoBinding(created.fullName, created.defaultBranch))
-                        }
-                        McpSessionStore.approvalQueue.recordActivity("github_create_repo", "Created ${created.fullName}")
-                        Toast.makeText(
-                            this@McpHubActivity,
-                            getString(R.string.mcp_github_created_repo, created.fullName),
-                            Toast.LENGTH_LONG
-                        ).show()
-                        render()
-                        refreshGitHubStatus()
                     }
+                }
+                if (!started) {
+                    busy = false
+                    render()
                 }
             }
             .show()
@@ -1416,27 +1467,42 @@ class McpHubActivity : PipSettingsPage() {
         if (!gh.connected || !isValidGitHubRepo(gh.ownerRepo)) return
         busy = true
         render()
-        worker.execute {
-            val snap = githubClient.fetchStatus(gh.token, gh.ownerRepo, gh.branch)
+        val started = runAsync {
+            val snap = try {
+                githubClient.fetchStatus(gh.token, gh.ownerRepo, gh.branch)
+            } catch (_: Exception) {
+                null
+            }
             runOnUiThread {
                 busy = false
                 if (isDestroyed || isFinishing) return@runOnUiThread
+                val latest = McpSessionStore.github
+                if (!latest.connected || latest.token != gh.token ||
+                    latest.ownerRepo != gh.ownerRepo || latest.branch != gh.branch
+                ) {
+                    render()
+                    return@runOnUiThread
+                }
                 if (snap == null) {
                     Toast.makeText(this@McpHubActivity, R.string.mcp_github_status_error, Toast.LENGTH_LONG).show()
                 } else {
                     McpSessionStore.github = GitHubSessionState(
-                        username = gh.username,
-                        token = gh.token,
-                        ownerRepo = gh.ownerRepo,
-                        branch = gh.branch,
-                        workflowFile = gh.workflowFile,
+                        username = latest.username,
+                        token = latest.token,
+                        ownerRepo = latest.ownerRepo,
+                        branch = latest.branch,
+                        workflowFile = latest.workflowFile,
                         snapshot = snap,
-                        authLabel = gh.authLabel,
-                        accessibleRepos = gh.accessibleRepos
+                        authLabel = latest.authLabel,
+                        accessibleRepos = latest.accessibleRepos
                     )
                 }
                 render()
             }
+        }
+        if (!started) {
+            busy = false
+            render()
         }
     }
 
@@ -1450,8 +1516,12 @@ class McpHubActivity : PipSettingsPage() {
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 busy = true
                 render()
-                worker.execute {
-                    val ok = githubClient.dispatchWorkflow(gh.token, gh.ownerRepo, gh.workflowFile, gh.branch)
+                val started = runAsync {
+                    val ok = try {
+                        githubClient.dispatchWorkflow(gh.token, gh.ownerRepo, gh.workflowFile, gh.branch)
+                    } catch (_: Exception) {
+                        false
+                    }
                     runOnUiThread {
                         busy = false
                         if (isDestroyed || isFinishing) return@runOnUiThread
@@ -1462,6 +1532,10 @@ class McpHubActivity : PipSettingsPage() {
                         ).show()
                         render()
                     }
+                }
+                if (!started) {
+                    busy = false
+                    render()
                 }
             }
             .show()
@@ -1496,81 +1570,109 @@ class McpHubActivity : PipSettingsPage() {
                 busy = true
                 render()
                 Toast.makeText(this, R.string.mcp_github_deploy_working, Toast.LENGTH_SHORT).show()
-                worker.execute {
-                    // Preflight before any write: no partial state on failure.
-                    val info = githubClient.repoInfo(gh.token, gh.ownerRepo)
-                    val workflowExists = githubClient.repoFileExists(
-                        gh.token, gh.ownerRepo, gh.branch, path
-                    )
-                    val existing = if (workflowExists == true) {
-                        githubClient.readRepoFile(gh.token, gh.ownerRepo, gh.branch, path)
-                    } else null
-                    val entryExists = githubClient.repoFileExists(
-                        gh.token, gh.ownerRepo, gh.branch,
-                        if (pages) "index.html" else "gradlew"
-                    )
-                    val preflightFailure = when {
-                        info == null -> "repo_not_accessible"
-                        info.second != gh.branch -> "not_default_branch"
-                        pages && info.first -> "private_repo_pages_needs_public"
-                        workflowExists == null -> "workflow_check_failed"
-                        workflowExists && existing == null -> "existing_workflow_unreadable"
-                        existing != null && existing.content != yaml -> "existing_workflow_differs"
-                        entryExists == null -> "entry_check_failed"
-                        pages && entryExists == false -> "no_index_html"
-                        !pages && entryExists == false -> "no_gradlew"
-                        else -> null
-                    }
-                    val pushed = when {
-                        preflightFailure != null -> GitHubWriteResult.Error(preflightFailure)
-                        existing != null && existing.content == yaml ->
-                            GitHubWriteResult.Ok(path, existing.sha, deleted = false)
-                        else -> githubClient.pushFile(
-                            gh.token, gh.ownerRepo, gh.branch, path, yaml,
-                            if (pages) "Add GitHub Pages deploy workflow" else "Add Android build workflow"
+                val started = runAsync {
+                    try {
+                        // Preflight before any write: no partial state on failure.
+                        val info = githubClient.repoInfo(gh.token, gh.ownerRepo)
+                        val workflowExists = githubClient.repoFileExists(
+                            gh.token, gh.ownerRepo, gh.branch, path
                         )
-                    }
-                    val failure: String? = when {
-                        pushed is GitHubWriteResult.Error -> pushed.reason
-                        pages -> githubClient.enablePages(gh.token, gh.ownerRepo)
-                        else -> null
-                    }
-                    // A just-pushed workflow can take a few seconds to register.
-                    var dispatched = false
-                    if (failure == null) {
-                        repeat(5) { attempt ->
-                            if (!dispatched) {
-                                if (attempt > 0) Thread.sleep(3_000)
-                                dispatched = githubClient.dispatchWorkflow(
-                                    gh.token, gh.ownerRepo, file, gh.branch
+                        val existing = if (workflowExists == true) {
+                            githubClient.readRepoFile(gh.token, gh.ownerRepo, gh.branch, path)
+                        } else null
+                        val entryExists = githubClient.repoFileExists(
+                            gh.token, gh.ownerRepo, gh.branch,
+                            if (pages) "index.html" else "gradlew"
+                        )
+                        val sessionNow = McpSessionStore.github
+                        val preflightFailure = when {
+                            !sessionNow.connected || sessionNow.token != gh.token ||
+                                sessionNow.ownerRepo != gh.ownerRepo || sessionNow.branch != gh.branch -> "scope_changed"
+                            info == null -> "repo_not_accessible"
+                            info.second != gh.branch -> "not_default_branch"
+                            pages && info.first -> "private_repo_pages_needs_public"
+                            workflowExists == null -> "workflow_check_failed"
+                            workflowExists && existing == null -> "existing_workflow_unreadable"
+                            existing != null && existing.content != yaml -> "existing_workflow_differs"
+                            entryExists == null -> "entry_check_failed"
+                            pages && entryExists == false -> "no_index_html"
+                            !pages && entryExists == false -> "no_gradlew"
+                            else -> null
+                        }
+                        val pushed = when {
+                            preflightFailure != null -> GitHubWriteResult.Error(preflightFailure)
+                            existing != null && existing.content == yaml ->
+                                GitHubWriteResult.Ok(path, existing.sha, deleted = false)
+                            else -> githubClient.pushFile(
+                                gh.token, gh.ownerRepo, gh.branch, path, yaml,
+                                if (pages) "Add GitHub Pages deploy workflow" else "Add Android build workflow"
+                            )
+                        }
+                        val failure: String? = when {
+                            pushed is GitHubWriteResult.Error -> pushed.reason
+                            pages -> githubClient.enablePages(gh.token, gh.ownerRepo)
+                            else -> null
+                        }
+                        // A just-pushed workflow can take a few seconds to register.
+                        var dispatched = false
+                        if (failure == null) {
+                            repeat(5) { attempt ->
+                                if (!dispatched && !Thread.currentThread().isInterrupted && !isDestroyed && !isFinishing) {
+                                    if (attempt > 0) {
+                                        try {
+                                            Thread.sleep(3_000)
+                                        } catch (_: InterruptedException) {
+                                            Thread.currentThread().interrupt()
+                                            return@runAsync
+                                        }
+                                    }
+                                    dispatched = githubClient.dispatchWorkflow(
+                                        gh.token, gh.ownerRepo, file, gh.branch
+                                    )
+                                }
+                            }
+                        }
+                        val pagesInfo = if (pages && failure == null && !Thread.currentThread().isInterrupted) {
+                            githubClient.fetchPages(gh.token, gh.ownerRepo)
+                        } else null
+                        runOnUiThread {
+                            busy = false
+                            if (isDestroyed || isFinishing) return@runOnUiThread
+                            val actionsUrl = "https://github.com/${gh.ownerRepo}/actions"
+                            val text = when {
+                                failure != null -> getString(R.string.mcp_github_deploy_failed, failure)
+                                !dispatched -> getString(R.string.mcp_github_deploy_failed, "dispatch_failed")
+                                pages -> getString(
+                                    R.string.mcp_github_deploy_done,
+                                    pagesInfo?.htmlUrl ?: expectedPagesUrl(gh.ownerRepo).orEmpty(),
+                                    actionsUrl
                                 )
+                                else -> getString(R.string.mcp_github_build_done, actionsUrl)
+                            }
+                            McpSessionStore.approvalQueue.recordActivity(
+                                if (pages) "github_pages_deploy" else "github_android_build",
+                                "${gh.ownerRepo} ${failure ?: if (dispatched) "started" else "dispatch_failed"}"
+                            )
+                            Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+                            render()
+                        }
+                    } catch (_: Exception) {
+                        runOnUiThread {
+                            busy = false
+                            if (!isDestroyed && !isFinishing) {
+                                Toast.makeText(
+                                    this,
+                                    getString(R.string.mcp_github_deploy_failed, "unexpected_error"),
+                                    Toast.LENGTH_LONG
+                                ).show()
+                                render()
                             }
                         }
                     }
-                    val pagesInfo = if (pages && failure == null) {
-                        githubClient.fetchPages(gh.token, gh.ownerRepo)
-                    } else null
-                    runOnUiThread {
-                        busy = false
-                        if (isDestroyed || isFinishing) return@runOnUiThread
-                        val actionsUrl = "https://github.com/${gh.ownerRepo}/actions"
-                        val text = when {
-                            failure != null -> getString(R.string.mcp_github_deploy_failed, failure)
-                            !dispatched -> getString(R.string.mcp_github_deploy_failed, "dispatch_failed")
-                            pages -> getString(
-                                R.string.mcp_github_deploy_done,
-                                pagesInfo?.htmlUrl ?: expectedPagesUrl(gh.ownerRepo).orEmpty(),
-                                actionsUrl
-                            )
-                            else -> getString(R.string.mcp_github_build_done, actionsUrl)
-                        }
-                        McpSessionStore.approvalQueue.recordActivity(
-                            if (pages) "github_pages_deploy" else "github_android_build",
-                            "${gh.ownerRepo} ${failure ?: if (dispatched) "started" else "dispatch_failed"}"
-                        )
-                        Toast.makeText(this, text, Toast.LENGTH_LONG).show()
-                        render()
-                    }
+                }
+                if (!started) {
+                    busy = false
+                    render()
                 }
             }
             .show()
@@ -1640,7 +1742,7 @@ class McpHubActivity : PipSettingsPage() {
                         Toast.makeText(
                             this@McpHubActivity, R.string.mcp_testing, Toast.LENGTH_SHORT
                         ).show()
-                        worker.execute {
+                        runAsync {
                             val result = remoteClient.probe(url)
                             runOnUiThread {
                                 if (isDestroyed || isFinishing) return@runOnUiThread

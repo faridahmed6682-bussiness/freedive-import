@@ -164,10 +164,14 @@ internal class McpOnDemandCache(
     }
 
     private fun enforceBoundsLocked() {
-        val files = cacheFiles().sortedBy { it.lastModified() }.toMutableList()
-        var total = files.sumOf { it.length() }
-        while (files.size > maxEntries || total > maxTotalBytes) {
-            val oldest = files.removeAt(0)
+        val entries = cacheFiles()
+            .map { file -> file to (readEnvelope(file)?.createdAtMs ?: file.lastModified()) }
+            .sortedBy { it.second }
+            .map { it.first }
+            .toMutableList()
+        var total = entries.sumOf { it.length() }
+        while (entries.size > maxEntries || total > maxTotalBytes) {
+            val oldest = entries.removeAt(0)
             total -= oldest.length()
             oldest.delete()
         }
@@ -178,7 +182,7 @@ internal class McpOnDemandCache(
             if (file.length() > maxEntryBytes + 4096) return null
             val obj = JSONObject(file.readText(Charsets.UTF_8))
             val ts = obj.optLong("ts", -1L)
-            if (ts < 0L || !obj.has("data")) return null
+            if (ts < 0L || !obj.has("data") || obj.isNull("data")) return null
             CacheEnvelope(ts, obj.optString("data"))
         } catch (_: Exception) {
             null

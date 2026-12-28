@@ -237,7 +237,12 @@ class WebAccountLogin : PipSettingsPage() {
             popups.remove(view)
             (view.parent as? ViewGroup)?.removeView(view)
             view.destroy()
-            if (web === view) web = null
+            if (web === view) {
+                web = null
+                if (!isFinishing && !isDestroyed) {
+                    showMessage(provider, R.string.web_account_unsupported)
+                }
+            }
             return true
         }
     }

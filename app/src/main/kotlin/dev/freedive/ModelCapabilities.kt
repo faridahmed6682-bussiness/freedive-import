@@ -67,7 +67,7 @@ private val openAiVisual = Regex(
         """gpt-5\.6-(?:luna|sol|terra)|gpt-6-(?:luna|sol|astra)|gpt-6\.1-terra|gpt-6\.[12]-sol|""" +
         """gpt-6\.[23]-astra|o3|o4-mini)"""
 )
-private val geminiVisual = Regex("""gemini-(?:[23](?:\.\d)?-(?:flash(?:-lite)?|pro)(?:-preview)?|4-(?:carbon|neon|hydrogen))""")
+private val geminiVisual = Regex("""gemini-(?:[23](?:\.\d)?-(?:flash(?:-lite)?|pro)(?:-preview)?|4-(?:carbon|neon|hydrogen)|helium)""")
 private val claudeVisual = Regex("""claude-(?:3(?:-[57])?-(?:haiku|sonnet|opus)|(?:haiku|sonnet|opus|fable)-[45])(?:-\d+|-latest)*""")
 
 internal fun ModelProvider.imageSupport(model: String, catalog: ImageSupport): ImageSupport {
@@ -98,4 +98,83 @@ internal fun ModelProvider.imageSupport(model: String, catalog: ImageSupport): I
         }
         else -> ImageSupport.UNKNOWN
     }
+}
+
+internal const val GEMINI_CHAT_DEFAULT_MODEL = "gemini-3.5-flash-lite"
+internal const val GEMINI_STRONG_DEFAULT_MODEL = "gemini-helium"
+
+internal val GEMINI_CHAT_FALLBACK_MODELS = listOf(
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite-preview",
+    "gemini-2.5-flash-lite",
+    "gemini-2.5-flash",
+    "gemini-3-flash-preview",
+    "gemini-2.0-flash-lite",
+    "gemini-2.0-flash"
+)
+
+internal val GEMINI_STRONG_FALLBACK_MODELS = listOf(
+    "gemini-helium",
+    "gemini-4-hydrogen",
+    "gemini-3-flash-preview",
+    "gemini-2.5-flash",
+    "gemini-2.5-pro",
+    "gemini-2.5-flash-lite"
+)
+
+internal val GEMINI_FREE_FALLBACK_MODELS = listOf(
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-3-flash-preview",
+    "gemini-3.1-flash-lite-preview",
+    "gemini-2.0-flash",
+    "gemini-2.0-flash-lite"
+)
+
+private val strongTaskPattern = Regex(
+    """(?i)\b(code|debug|refactor|audit|bug|error|crash|build|gradle|kotlin|python|javascript|typescript|""" +
+        """sql|api|architecture|analyze|analyse|compare|plan|design|algorithm|fix|implement|test|compile)\b|""" +
+        """কোড|ডিবাগ|অডিট|এরর|বাগ|প্ল্যান|তুলনা|বিশ্লেষণ|সমাধান|ফিক্স|আর্কিটেকচার"""
+)
+
+internal fun isStrongTask(goal: String, turn: AgentTurn?): Boolean {
+    if (turn != null && (!turn.chatOnly || turn.frame != null || turn.mcpContext != null || turn.boundRepo != null)) {
+        return true
+    }
+    val trimmed = goal.trim()
+    return trimmed.length > 220 || strongTaskPattern.containsMatchIn(trimmed)
+}
+
+internal fun ModelProvider.suggestedFreeModel(): String? = when (this) {
+    ModelProvider.GEMINI -> GEMINI_CHAT_DEFAULT_MODEL
+    ModelProvider.OPENROUTER -> "openrouter/free"
+    ModelProvider.GROQ -> "llama-3.3-70b-versatile"
+    else -> null
+}
+
+internal fun ModelProvider.fallbackModels(
+    primary: String,
+    autoTier: Boolean = false,
+    strongTask: Boolean = false
+): List<String> {
+    val cleanPrimary = if (this == ModelProvider.GEMINI) primary.removePrefix("models/") else primary
+    if (this != ModelProvider.GEMINI) return listOf(cleanPrimary)
+    val ordered = LinkedHashSet<String>()
+    if (autoTier) {
+        val tierList = if (strongTask) GEMINI_STRONG_FALLBACK_MODELS else GEMINI_CHAT_FALLBACK_MODELS
+        for (candidate in tierList) {
+            if (acceptsPlanner(candidate)) ordered.add(candidate)
+        }
+        if (cleanPrimary.isNotBlank() && acceptsPlanner(cleanPrimary)) ordered.add(cleanPrimary)
+        val extra = if (strongTask) GEMINI_CHAT_FALLBACK_MODELS else GEMINI_STRONG_FALLBACK_MODELS
+        for (candidate in extra) {
+            if (acceptsPlanner(candidate)) ordered.add(candidate)
+        }
+    } else {
+        if (cleanPrimary.isNotBlank()) ordered.add(cleanPrimary)
+        for (candidate in GEMINI_FREE_FALLBACK_MODELS) {
+            if (acceptsPlanner(candidate)) ordered.add(candidate)
+        }
+    }
+    return ordered.toList()
 }

@@ -147,6 +147,7 @@ class ControlService : AccessibilityService() {
         super.onServiceConnected()
         if (connected === this) return
         connection = WeakReference(this)
+        SavedModelStore.restoreIfNeeded(this)
         ChatTasks.onConnectionChanged()
         registerReceiver(lock, IntentFilter(Intent.ACTION_SCREEN_OFF))
     }
