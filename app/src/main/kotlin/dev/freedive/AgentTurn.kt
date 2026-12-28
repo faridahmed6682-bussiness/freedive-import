@@ -106,7 +106,7 @@ internal fun AgentTurn.messages(provider: ModelProvider, responses: Boolean = pr
             """ This chat is strictly bound to GitHub repository "${boundRepo.ownerRepo}" on branch "${boundRepo.branch}". NEVER target or reference any other repository for actions. You may propose ONE file write or delete (always reviewed and approved by the user before running):
 - Create/update file: {"githubPush":{"repo":"${boundRepo.ownerRepo}","path":"relative/path.ext","message":"short commit message","content":"full file text"}}
 - Delete file: {"githubDelete":{"repo":"${boundRepo.ownerRepo}","path":"relative/path.ext","message":"short commit message"}}
-Never include API keys, tokens, or passwords in file content."""
+Never include API keys, tokens, or passwords in file content. Never propose files under .github/workflows/ (blocked); for a website, push index.html (and assets, one file per approved push), then tell the user to tap "Deploy website (GitHub Pages)" in MCP Hub; for an Android app, push the project files, then tell the user to tap "Build Android APK (GitHub Actions)" in MCP Hub."""
         } else {
             " No GitHub repository is connected to this chat. Do not propose githubPush or githubDelete; tell the user to connect a repository from the chat header or MCP Hub."
         }

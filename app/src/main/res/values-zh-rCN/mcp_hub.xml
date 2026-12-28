@@ -181,4 +181,12 @@
     <string name="mcp_skills_empty">未找到匹配的离线技能。</string>
     <string name="mcp_skills_disabled">内置技能已关闭。请在技能设置中开启。</string>
     <string name="mcp_skills_open">管理全部技能</string>
+    <string name="mcp_github_deploy_pages">部署网站 (GitHub Pages)</string>
+    <string name="mcp_github_build_android">构建 Android APK (GitHub Actions)</string>
+    <string name="mcp_github_deploy_confirm">仓库: %1$s (%2$s)\n\n将推送内置 Pages 工作流 (.github/workflows/pages.yml)、启用 GitHub Pages 并开始部署。免费 Pages 需要公开仓库，网站将公开于:\n%3$s</string>
+    <string name="mcp_github_build_confirm">仓库: %1$s (%2$s)\n\n将推送内置 Android 构建工作流 (.github/workflows/android-build.yml) 并启动。仓库必须已有 Gradle Android 项目 (gradlew)。调试 APK 将作为工作流构件；不会签名或发布。</string>
+    <string name="mcp_github_deploy_working">正在设置部署…</string>
+    <string name="mcp_github_deploy_done">部署已开始。网站: %1$s\nActions: %2$s</string>
+    <string name="mcp_github_build_done">构建已开始。Actions: %1$s</string>
+    <string name="mcp_github_deploy_failed">部署设置失败 (%1$s)。免费 Pages 需要公开仓库。</string>
 </resources>

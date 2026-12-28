@@ -11,6 +11,8 @@
     <item type="id" name="mcp_github_open" />
     <item type="id" name="mcp_github_run_ci" />
     <item type="id" name="mcp_github_create_repo" />
+    <item type="id" name="mcp_github_deploy_pages" />
+    <item type="id" name="mcp_github_build_android" />
     <item type="id" name="chat_repo_chip" />
     <item type="id" name="mcp_local_toggle" />
     <item type="id" name="mcp_local_check" />
@@ -209,4 +211,12 @@
     <string name="mcp_skills_empty">No matching offline skills found.</string>
     <string name="mcp_skills_disabled">Bundled skills are turned off. Enable them in Skills settings.</string>
     <string name="mcp_skills_open">Manage all Skills</string>
+    <string name="mcp_github_deploy_pages">Deploy website (GitHub Pages)</string>
+    <string name="mcp_github_build_android">Build Android APK (GitHub Actions)</string>
+    <string name="mcp_github_deploy_confirm">Repo: %1$s (%2$s)\n\nThis pushes the built-in Pages workflow (.github/workflows/pages.yml), enables GitHub Pages, and starts a deploy. Free Pages needs a PUBLIC repository, and the WHOLE repository root will be published, public at:\n%3$s</string>
+    <string name="mcp_github_build_confirm">Repo: %1$s (%2$s)\n\nThis pushes the built-in Android build workflow (.github/workflows/android-build.yml) and starts it. The repo must already contain a Gradle Android project (gradlew). The debug APK will be a workflow artifact; nothing is signed or released.</string>
+    <string name="mcp_github_deploy_working">Setting up deploy…</string>
+    <string name="mcp_github_deploy_done">Deploy started. Site: %1$s\nActions: %2$s</string>
+    <string name="mcp_github_build_done">Build started. Actions: %1$s</string>
+    <string name="mcp_github_deploy_failed">Deploy setup failed (%1$s). Free Pages needs a public repository.</string>
 </resources>

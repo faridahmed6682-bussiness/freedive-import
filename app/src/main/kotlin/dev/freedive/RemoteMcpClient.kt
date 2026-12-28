@@ -757,6 +757,64 @@ internal class GitHubSyncClient(
         }
     }
 
+    fun repoInfo(token: String, ownerRepo: String): Pair<Boolean, String>? {
+        val cleanRepo = ownerRepo.trim()
+        if (!isValidGitHubRepo(cleanRepo)) return null
+        val json = getJson("$GITHUB_API_BASE/repos/$cleanRepo", token) ?: return null
+        val branch = json.optString("default_branch").ifBlank { "main" }
+        return json.optBoolean("private", true) to branch
+    }
+
+    // Enables GitHub Pages with the Actions build type. Returns an error
+    // reason, or null on success. Free Pages needs a public repository.
+    fun enablePages(token: String, ownerRepo: String): String? {
+        val cleanRepo = ownerRepo.trim()
+        if (token.isBlank()) return "missing_token"
+        if (!isValidGitHubRepo(cleanRepo)) return "invalid_repo"
+        val body = JSONObject().put("build_type", "workflow").toString()
+            .toRequestBody("application/json; charset=utf-8".toMediaType())
+        fun call(method: String): Int = try {
+            val builder = Request.Builder()
+                .url("$GITHUB_API_BASE/repos/$cleanRepo/pages")
+                .header("Accept", "application/vnd.github+json")
+                .header("Authorization", "Bearer ${token.trim()}")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+            val req = if (method == "POST") builder.post(body).build() else builder.put(body).build()
+            client.newCall(req).execute().use { it.code }
+        } catch (_: Exception) {
+            -1
+        }
+        val created = call("POST")
+        if (created in 200..299) return null
+        // 409: Pages already exists, switch its build type to workflow.
+        if (created == 409) {
+            val updated = call("PUT")
+            if (updated in 200..299) return null
+            return "http_$updated"
+        }
+        return if (created == -1) "network" else "http_$created"
+    }
+
+    fun fetchPages(token: String, ownerRepo: String): GitHubPagesInfo? {
+        val cleanRepo = ownerRepo.trim()
+        if (!isValidGitHubRepo(cleanRepo)) return null
+        val json = getJson("$GITHUB_API_BASE/repos/$cleanRepo/pages", token) ?: return null
+        val url = json.optString("html_url").takeIf { it.startsWith("https://") } ?: return null
+        return GitHubPagesInfo(url, json.optString("status").ifBlank { "unknown" })
+    }
+
+    fun latestWorkflowRun(token: String, ownerRepo: String, workflowFile: String): GitHubRunInfo? {
+        val cleanRepo = ownerRepo.trim()
+        val cleanFile = workflowFile.trim()
+        if (!isValidGitHubRepo(cleanRepo) || !isValidWorkflowFile(cleanFile)) return null
+        val json = getJson(
+            "$GITHUB_API_BASE/repos/$cleanRepo/actions/workflows/$cleanFile/runs?per_page=1", token
+        ) ?: return null
+        val run = json.optJSONArray("workflow_runs")?.optJSONObject(0) ?: return null
+        val url = run.optString("html_url").takeIf { it.startsWith("https://github.com/") }.orEmpty()
+        return GitHubRunInfo(run.optString("status"), run.optString("conclusion"), url)
+    }
+
     private fun contentsUrl(ownerRepo: String, path: String, ref: String?): String? = try {
         val (owner, repo) = ownerRepo.split('/', limit = 2)
         val builder = "$GITHUB_API_BASE/repos".toHttpUrl().newBuilder()

@@ -567,6 +567,18 @@ class McpHubActivity : PipSettingsPage() {
                 isEnabled = !busy
                 setOnClickListener { openCreateRepoDialog() }
             }, 8)
+            if (isValidGitHubRepo(gh.ownerRepo)) {
+                line(button(R.string.mcp_github_deploy_pages, R.id.mcp_github_deploy_pages, card).apply {
+                    setTextColor(mint)
+                    isEnabled = !busy
+                    setOnClickListener { confirmDeploy(pages = true) }
+                }, 8)
+                line(button(R.string.mcp_github_build_android, R.id.mcp_github_build_android, card).apply {
+                    setTextColor(mint)
+                    isEnabled = !busy
+                    setOnClickListener { confirmDeploy(pages = false) }
+                }, 8)
+            }
         }
 
         val syncHeader = LinearLayout(context).apply {
@@ -1441,6 +1453,101 @@ class McpHubActivity : PipSettingsPage() {
                             if (ok) R.string.mcp_github_ci_started else R.string.mcp_github_ci_failed,
                             Toast.LENGTH_LONG
                         ).show()
+                        render()
+                    }
+                }
+            }
+            .show()
+    }
+
+    // Pushes only the reviewed built-in workflow template, then (for Pages)
+    // enables Pages and dispatches the workflow. Explicit approval first.
+    private fun confirmDeploy(pages: Boolean) {
+        val gh = McpSessionStore.github
+        if (!gh.connected || !isValidGitHubRepo(gh.ownerRepo) || !isValidGitHubBranch(gh.branch)) return
+        val yaml = if (pages) pagesWorkflowYaml(gh.branch) else androidBuildWorkflowYaml(gh.branch)
+        if (yaml == null) return
+        val path = if (pages) PAGES_WORKFLOW_PATH else ANDROID_WORKFLOW_PATH
+        val file = if (pages) PAGES_WORKFLOW_FILE else ANDROID_WORKFLOW_FILE
+        val message = if (pages) {
+            getString(
+                R.string.mcp_github_deploy_confirm, gh.ownerRepo, gh.branch,
+                expectedPagesUrl(gh.ownerRepo).orEmpty()
+            )
+        } else {
+            getString(R.string.mcp_github_build_confirm, gh.ownerRepo, gh.branch)
+        }
+        AlertDialog.Builder(this)
+            .setTitle(if (pages) R.string.mcp_github_deploy_pages else R.string.mcp_github_build_android)
+            .setMessage(message)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                val current = McpSessionStore.github
+                if (!current.connected || current.token != gh.token ||
+                    current.ownerRepo != gh.ownerRepo || current.branch != gh.branch
+                ) return@setPositiveButton
+                busy = true
+                render()
+                Toast.makeText(this, R.string.mcp_github_deploy_working, Toast.LENGTH_SHORT).show()
+                worker.execute {
+                    // Preflight before any write: no partial state on failure.
+                    val info = githubClient.repoInfo(gh.token, gh.ownerRepo)
+                    val existing = githubClient.readRepoFile(gh.token, gh.ownerRepo, gh.branch, path)
+                    val rootFiles = githubClient.listRepoFiles(gh.token, gh.ownerRepo, gh.branch)
+                    val preflightFailure = when {
+                        info == null -> "repo_not_accessible"
+                        info.second != gh.branch -> "not_default_branch"
+                        pages && info.first -> "private_repo_pages_needs_public"
+                        existing != null && existing.content != yaml -> "existing_workflow_differs"
+                        pages && "index.html" !in rootFiles -> "no_index_html"
+                        !pages && "gradlew" !in rootFiles -> "no_gradlew"
+                        else -> null
+                    }
+                    val pushed = if (preflightFailure != null) {
+                        GitHubWriteResult.Error(preflightFailure)
+                    } else githubClient.pushFile(
+                        gh.token, gh.ownerRepo, gh.branch, path, yaml,
+                        if (pages) "Add GitHub Pages deploy workflow" else "Add Android build workflow"
+                    )
+                    val failure: String? = when {
+                        pushed is GitHubWriteResult.Error -> pushed.reason
+                        pages -> githubClient.enablePages(gh.token, gh.ownerRepo)
+                        else -> null
+                    }
+                    // A just-pushed workflow can take a few seconds to register.
+                    var dispatched = false
+                    if (failure == null) {
+                        repeat(5) { attempt ->
+                            if (!dispatched) {
+                                if (attempt > 0) Thread.sleep(3_000)
+                                dispatched = githubClient.dispatchWorkflow(
+                                    gh.token, gh.ownerRepo, file, gh.branch
+                                )
+                            }
+                        }
+                    }
+                    val pagesInfo = if (pages && failure == null) {
+                        githubClient.fetchPages(gh.token, gh.ownerRepo)
+                    } else null
+                    runOnUiThread {
+                        busy = false
+                        if (isDestroyed || isFinishing) return@runOnUiThread
+                        val actionsUrl = "https://github.com/${gh.ownerRepo}/actions"
+                        val text = when {
+                            failure != null -> getString(R.string.mcp_github_deploy_failed, failure)
+                            !dispatched -> getString(R.string.mcp_github_deploy_failed, "dispatch_failed")
+                            pages -> getString(
+                                R.string.mcp_github_deploy_done,
+                                pagesInfo?.htmlUrl ?: expectedPagesUrl(gh.ownerRepo).orEmpty(),
+                                actionsUrl
+                            )
+                            else -> getString(R.string.mcp_github_build_done, actionsUrl)
+                        }
+                        McpSessionStore.approvalQueue.recordActivity(
+                            if (pages) "github_pages_deploy" else "github_android_build",
+                            "${gh.ownerRepo} ${failure ?: if (dispatched) "started" else "dispatch_failed"}"
+                        )
+                        Toast.makeText(this, text, Toast.LENGTH_LONG).show()
                         render()
                     }
                 }

@@ -191,6 +191,9 @@ internal fun validateGitHubProposalForChat(
     if (binding == null || !binding.isValid) return "no_repo_bound"
     if (!binding.allowsRepo(proposal.repo)) return "repo_out_of_scope"
     if (!isValidGitHubFilePath(proposal.path)) return "invalid_path"
+    // Workflow files are code execution; only the reviewed built-in
+    // templates in MCP Hub may create them, never a model proposal.
+    if (isGitHubChatRefusedPath(proposal.path)) return "workflow_via_hub"
     if (proposal.message.isBlank() || proposal.message.length > 160 || !proposal.message.replace('\n', ' ').isVisibleValue(160)) {
         return "invalid_commit_message"
     }

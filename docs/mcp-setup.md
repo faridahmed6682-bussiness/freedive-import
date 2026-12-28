@@ -63,3 +63,14 @@ If Notion's authorization server refuses private-use schemes on the
 phone, the fallbacks are a loopback redirect
 (`http://127.0.0.1:<port>/oauth/notion`) or an HTTPS App Link — the
 app shows an honest sign-in failure until then, never a fake connect.
+
+## Website / app build & deploy via GitHub
+
+1. Connect GitHub in MCP Hub, create a repository there (public for a free
+   GitHub Pages website), and bind it to the chat.
+2. In chat, ask Pip to write the site/app files; each file push needs your
+   approval. Model proposals under `.github/workflows/` are blocked.
+3. In MCP Hub tap **Deploy website (GitHub Pages)** — pushes the built-in
+   Pages workflow, enables Pages, and starts the deploy; the public site URL
+   is shown. Or tap **Build Android APK (GitHub Actions)** for a Gradle
+   Android project — the debug APK appears as a workflow artifact.
