@@ -12,7 +12,6 @@ No MCP preset ever shows an API-key field in the app.
 | Obscura Alternative | On-device page fetch; search via Exa/Tavily | One-tap |
 | Tavily | Server proxy holds the key as a secret; Cloudflare Worker ready to replace it | One-tap via shipped proxy; Cloudflare deploy pending |
 | Google Workspace | Play Services AuthorizationClient, owner's Android client (project freedive-519107), read-only scopes | One-tap (phone proof pending) |
-| Brave Search | No hosted server; API key needs a payment card | Excluded card-free |
 | Custom MCP | Any HTTPS MCP URL (no key field) | Manual URL |
 | Shizuku / Termux | Local 127.0.0.1 bridge | Local only |
 

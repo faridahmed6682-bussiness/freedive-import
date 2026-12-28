@@ -68,7 +68,6 @@ internal enum class McpConnectorPreset(
     CONTEXT7("Context7", R.string.mcp_connector_context7_desc, "https://mcp.context7.com/mcp", "upstash/context7", McpPresetAvailability.READY_NO_KEY),
     ANDROID_SKILLS("Android Skills", R.string.mcp_connector_android_skills_desc, "", "skydoves/android-skills-mcp", McpPresetAvailability.OFFLINE_READY),
     OBSCURA("Obscura Alternative", R.string.mcp_connector_obscura_desc, "", "h4ckf0r0day/obscura", McpPresetAvailability.OFFLINE_READY),
-    BRAVE_SEARCH("Brave Search", R.string.mcp_connector_brave_desc, "", "", McpPresetAvailability.NEEDS_KEY),
     TAVILY("Tavily Search", R.string.mcp_connector_tavily_desc, TAVILY_PROXY_URL, "", McpPresetAvailability.READY_NO_KEY),
     EXA("Exa Search", R.string.mcp_connector_exa_desc, "https://mcp.exa.ai/mcp", "", McpPresetAvailability.READY_NO_KEY),
     NOTION("Notion", R.string.mcp_connector_notion_desc, "https://mcp.notion.com/mcp", "makenotion/notion-mcp-server", McpPresetAvailability.OAUTH_READY),

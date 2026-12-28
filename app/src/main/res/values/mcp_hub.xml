@@ -109,7 +109,6 @@
     <string name="mcp_connector_android_skills_desc">Offline bundled Android &amp; app skills, searched on this phone</string>
     <string name="mcp_connector_obscura_desc">Fetch web pages on-device; search runs via Exa/Tavily</string>
     <string name="mcp_connector_notion_desc">Search and update Notion pages and databases</string>
-    <string name="mcp_connector_brave_desc">Live web search via Brave Search MCP</string>
     <string name="mcp_connector_tavily_desc">Structured AI research search via Tavily, key held by your proxy</string>
     <string name="mcp_connector_exa_desc">Semantic web search via Exa MCP</string>
     <string name="mcp_connector_workspace_desc">Gmail search (read-only)</string>
@@ -129,11 +128,9 @@
     <string name="mcp_preset_note_key">This service needs an API key, which Freedive never asks you to paste.</string>
     <string name="mcp_preset_note_custom">Connecting lets chat send your question to this server.</string>
     <string name="mcp_preset_note_shizuku">Local bridge on this phone (127.0.0.1:8787). Start it in Termux first, then connect.</string>
-    <string name="mcp_state_unavailable_card">Unavailable card-free · no hosted server</string>
     <string name="mcp_state_reconnect">Saved · tap to reconnect</string>
     <string name="mcp_preset_note_oauth">This service only allows OAuth sign-in, which Freedive does not support yet. It cannot connect today.</string>
     <string name="mcp_preset_note_local">This tool has no hosted server; it only runs locally (PC/Termux). It cannot connect from here today.</string>
-    <string name="mcp_preset_note_brave">Brave has no hosted MCP server and its API key needs a payment card, so it cannot connect card-free.</string>
     <string name="mcp_url_label">MCP server URL</string>
     <string name="mcp_url_hint">https://…/mcp</string>
     <string name="mcp_token_label">API key or Bearer token (optional)</string>

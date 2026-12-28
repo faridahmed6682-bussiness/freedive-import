@@ -637,8 +637,6 @@ class McpHubActivity : PipSettingsPage() {
             val statusText = when {
                 isGithub && McpSessionStore.github.connected -> "@${McpSessionStore.github.username}"
                 isGithub -> getString(R.string.mcp_state_off)
-                preset == McpConnectorPreset.BRAVE_SEARCH && state == null ->
-                    getString(R.string.mcp_state_unavailable_card)
                 state == null -> when (effectiveAvailability(preset)) {
                     McpPresetAvailability.READY_NO_KEY -> getString(R.string.mcp_state_ready)
                     McpPresetAvailability.OAUTH_READY -> getString(R.string.mcp_state_oauth_ready)
@@ -1467,7 +1465,6 @@ class McpHubActivity : PipSettingsPage() {
             setText(existing?.url ?: preset.defaultUrl)
         }
         val noteRes = when {
-            preset == McpConnectorPreset.BRAVE_SEARCH -> R.string.mcp_preset_note_brave
             preset == McpConnectorPreset.SHIZUKU_TERMUX -> R.string.mcp_preset_note_shizuku
             preset == McpConnectorPreset.ANDROID_SKILLS -> R.string.mcp_preset_note_android_skills
             preset == McpConnectorPreset.OBSCURA -> R.string.mcp_preset_note_obscura
