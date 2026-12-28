@@ -141,7 +141,8 @@ internal class GmailSendClient(
             .build()
         return try {
             client.newCall(req).execute().use { res ->
-                val text = res.body.string().take(16_384)
+                val text = res.body.byteStream().boundedBytes(16_384)
+                    ?.decodeToString(throwOnInvalidSequence = false).orEmpty()
                 when (res.code) {
                     in 200..299 -> GmailSendResult.Ok(jsonStringField(text, "id").orEmpty())
                     401 -> GmailSendResult.Error("unauthorized_reconnect_google")

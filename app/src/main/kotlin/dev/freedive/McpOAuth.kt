@@ -167,7 +167,8 @@ internal class McpOAuthClient(
         return try {
             client.newCall(req).execute().use { res ->
                 if (res.code !in 200..299) return@use null
-                val text = res.body.string().take(16_384)
+                val bytes = res.body.byteStream().boundedBytes(16_384) ?: return@use null
+                val text = bytes.decodeToString(throwOnInvalidSequence = false)
                 jsonStringField(text, "client_id")?.takeIf { it.isNotBlank() }
             }
         } catch (_: Exception) {
@@ -207,7 +208,8 @@ internal class McpOAuthClient(
         return try {
             client.newCall(req).execute().use { res ->
                 if (res.code !in 200..299) return@use null
-                parseOAuthTokens(res.body.string().take(16_384))
+                val bytes = res.body.byteStream().boundedBytes(16_384) ?: return@use null
+                parseOAuthTokens(bytes.decodeToString(throwOnInvalidSequence = false))
             }
         } catch (_: Exception) {
             null

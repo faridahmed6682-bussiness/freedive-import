@@ -29,6 +29,7 @@ import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.Scope
 import androidx.core.view.isVisible
+import java.security.MessageDigest
 import java.text.DateFormat
 import java.util.Date
 import java.util.concurrent.Executors
@@ -90,7 +91,11 @@ class McpHubActivity : PipSettingsPage() {
         val code = data.getQueryParameter("code").orEmpty()
         val state = data.getQueryParameter("state").orEmpty()
         McpOAuthStore.pending = null
-        if (code.isBlank() || state != pending.state || pending.isExpired()) {
+        val stateMatches = MessageDigest.isEqual(
+            state.toByteArray(Charsets.UTF_8),
+            pending.state.toByteArray(Charsets.UTF_8)
+        )
+        if (code.isBlank() || !stateMatches || pending.isExpired()) {
             Toast.makeText(this, R.string.mcp_oauth_failed, Toast.LENGTH_LONG).show()
             return true
         }
@@ -117,14 +122,16 @@ class McpHubActivity : PipSettingsPage() {
                     )
                 } else {
                     Toast.makeText(this@McpHubActivity, R.string.mcp_oauth_failed, Toast.LENGTH_LONG).show()
-                    McpSessionStore.putConnector(
-                        McpConnectorState(
-                            preset = McpConnectorPreset.NOTION,
-                            url = NOTION_MCP_URL,
-                            connected = false,
-                            lastError = true
+                    if (McpSessionStore.connector(McpConnectorPreset.NOTION)?.connected != true) {
+                        McpSessionStore.putConnector(
+                            McpConnectorState(
+                                preset = McpConnectorPreset.NOTION,
+                                url = NOTION_MCP_URL,
+                                connected = false,
+                                lastError = true
+                            )
                         )
-                    )
+                    }
                 }
                 render()
             }
@@ -1514,12 +1521,15 @@ class McpHubActivity : PipSettingsPage() {
                         !pages && entryExists == false -> "no_gradlew"
                         else -> null
                     }
-                    val pushed = if (preflightFailure != null) {
-                        GitHubWriteResult.Error(preflightFailure)
-                    } else githubClient.pushFile(
-                        gh.token, gh.ownerRepo, gh.branch, path, yaml,
-                        if (pages) "Add GitHub Pages deploy workflow" else "Add Android build workflow"
-                    )
+                    val pushed = when {
+                        preflightFailure != null -> GitHubWriteResult.Error(preflightFailure)
+                        existing != null && existing.content == yaml ->
+                            GitHubWriteResult.Ok(path, existing.sha, deleted = false)
+                        else -> githubClient.pushFile(
+                            gh.token, gh.ownerRepo, gh.branch, path, yaml,
+                            if (pages) "Add GitHub Pages deploy workflow" else "Add Android build workflow"
+                        )
+                    }
                     val failure: String? = when {
                         pushed is GitHubWriteResult.Error -> pushed.reason
                         pages -> githubClient.enablePages(gh.token, gh.ownerRepo)

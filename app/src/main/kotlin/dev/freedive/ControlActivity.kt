@@ -751,6 +751,10 @@ class ControlActivity : Activity() {
         Identity.getAuthorizationClient(this)
             .authorize(request)
             .addOnSuccessListener { result ->
+                if (isFinishing || isDestroyed) {
+                    pendingGmailSend = null
+                    return@addOnSuccessListener
+                }
                 val pendingIntent = result.pendingIntent
                 if (result.hasResolution() && pendingIntent != null) {
                     try {
@@ -768,7 +772,13 @@ class ControlActivity : Activity() {
                     else gmailSendAuthFailed()
                 }
             }
-            .addOnFailureListener { gmailSendAuthFailed() }
+            .addOnFailureListener {
+                if (isFinishing || isDestroyed) {
+                    pendingGmailSend = null
+                    return@addOnFailureListener
+                }
+                gmailSendAuthFailed()
+            }
     }
 
     @Deprecated("Activity result for Gmail send authorization resolution")

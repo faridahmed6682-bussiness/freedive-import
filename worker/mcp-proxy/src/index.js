@@ -8,7 +8,7 @@
 //
 // Abuse controls (the proxy URL is public once it ships in the APK, so this
 // is deliberately narrow):
-//   - POST only, 64 KB body cap, JSON-RPC method allowlist
+//   - POST only, 32 KB body cap, JSON-RPC method allowlist
 //   - tools/call restricted to read-only search/fetch tools
 //   - result counts clamped, client auth headers stripped
 //   - per-IP rate limit binding when configured (see wrangler.toml)
@@ -25,9 +25,13 @@ const ROUTES = {
     tools: new Set(["tavily-search", "tavily-extract", "tavily_search", "tavily_extract"]),
     clamp: (args) => {
       if (typeof args.query === "string") args.query = args.query.slice(0, 400);
+      else if ("query" in args) delete args.query;
       if (Array.isArray(args.urls)) args.urls = args.urls.slice(0, 3);
-      if (typeof args.max_results === "number") {
-        args.max_results = Math.min(Math.max(1, args.max_results), 5);
+      else if ("urls" in args) delete args.urls;
+      if (typeof args.max_results === "number" && Number.isFinite(args.max_results)) {
+        args.max_results = Math.min(Math.max(1, Math.trunc(args.max_results)), 5);
+      } else if ("max_results" in args) {
+        delete args.max_results;
       }
       if (args.search_depth && args.search_depth !== "basic") args.search_depth = "basic";
     },
@@ -39,10 +43,15 @@ const ROUTES = {
     tools: new Set(["web_search_exa", "web_fetch_exa"]),
     clamp: (args) => {
       if (typeof args.query === "string") args.query = args.query.slice(0, 400);
+      else if ("query" in args) delete args.query;
       if (typeof args.objective === "string") args.objective = args.objective.slice(0, 400);
+      else if ("objective" in args) delete args.objective;
       if (Array.isArray(args.urls)) args.urls = args.urls.slice(0, 3);
-      if (typeof args.numResults === "number") {
-        args.numResults = Math.min(Math.max(1, args.numResults), 5);
+      else if ("urls" in args) delete args.urls;
+      if (typeof args.numResults === "number" && Number.isFinite(args.numResults)) {
+        args.numResults = Math.min(Math.max(1, Math.trunc(args.numResults)), 5);
+      } else if ("numResults" in args) {
+        delete args.numResults;
       }
     },
   },
@@ -90,7 +99,9 @@ export default {
     const declared = Number(request.headers.get("content-length") || 0);
     if (declared > MAX_BODY_BYTES) return jsonError(413, "body too large");
     const raw = await request.text();
-    if (raw.length > MAX_BODY_BYTES) return jsonError(413, "body too large");
+    if (raw.length > MAX_BODY_BYTES || new TextEncoder().encode(raw).byteLength > MAX_BODY_BYTES) {
+      return jsonError(413, "body too large");
+    }
 
     let payload;
     try {
